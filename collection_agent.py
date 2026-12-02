@@ -1,0 +1,125 @@
+"""Run a bounded, model-directed forecast collection session."""
+import argparse
+import json
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from time import perf_counter
+from zoneinfo import ZoneInfo
+
+from api_client import AIR_FIELDS, WEATHER_FIELDS, DataError, fetch_air, fetch_weather, find_cities
+from config import MODEL_API_KEY, MODEL_BASE_URL, MODEL_NAME, MODEL_TIMEOUT
+from parser import model_available
+
+
+def decide(messages):
+    if not model_available():
+        raise ValueError("请在当前终端配置 MODEL_BASE_URL、MODEL_NAME 和 MODEL_API_KEY")
+    body = dict(model=MODEL_NAME, messages=messages, temperature=0,
+                response_format={"type": "json_object"}, max_tokens=900)
+    if MODEL_BASE_URL.startswith("https://api.deepseek.com"):
+        body["thinking"] = {"type": "disabled"}
+    req = urllib.request.Request(MODEL_BASE_URL + "/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + MODEL_API_KEY})
+    with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT) as response:
+        choice = json.load(response)["choices"][0]
+    if choice["finish_reason"] != "stop":
+        raise ValueError("模型输出未正常结束")
+    return json.loads(choice["message"]["content"])
+
+
+def choose_city(candidates):
+    for item in candidates:
+        print(item["id"], item["name"], item["admin1"], item["country"])
+    return int(input("请输入目标地点编号："))
+
+
+def collect(question, choose=choose_city, planner=decide):
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    prompt = f"""今天为北京时间{today}，明天为{today+timedelta(days=1)}。根据原句和已有结果逐步选择下一动作，每次只给一个 JSON。
+可用动作：
+{{"tool":"find_cities","city":"城市名"}}。使用返回的已确认地点编号。
+{{"tool":"fetch_weather","city_id":整数,"day":"YYYY-MM-DD","start":整点,"end":结束整点不含,"fields":字段数组}}。合法字段 {WEATHER_FIELDS}。
+fetch_air 参数相同，合法字段 {AIR_FIELDS}。上午6至12，下午12至18。
+降雨问题只取降水概率，比较跑步条件要比较各城市同一时间的全部天气和空气指标。最多8次工具调用。
+采集充分后输出 {{"tool":"finish","message":"结合实际数值、当地时段和单位回答，注明预测及缺失"}}。
+问题有歧义时输出 {{"tool":"clarify","message":"需补充的信息"}}。"""
+    messages = [dict(role="system", content=prompt), dict(role="user", content=question)]
+    cities, seen, trace = {}, set(), []
+    started = perf_counter()
+    status, answer = "error", ""
+    try:
+        for _ in range(9):
+            action = planner(messages)
+            if not isinstance(action, dict):
+                raise ValueError("动作须为 JSON 对象")
+            name = action.get("tool")
+            if name in ("finish", "clarify"):
+                answer = action.get("message")
+                if not isinstance(answer, str) or not answer.strip():
+                    raise ValueError("模型未给出答复")
+                if name == "finish" and not any(t.get("rows") for t in trace):
+                    raise ValueError("尚无预测数据可供回答")
+                status = name
+                break
+            key = json.dumps(action, sort_keys=True)
+            if len(trace) >= 8 or key in seen:
+                raise ValueError("已达调用上限或出现重复调用")
+            seen.add(key)
+            begin = perf_counter()
+            entry = dict(tool=name, args=action)
+            trace.append(entry)
+            if name == "find_cities":
+                city = action.get("city")
+                if not isinstance(city, str) or not 1 <= len(city.strip()) <= 50:
+                    raise ValueError("无效城市")
+                options = find_cities(city)
+                if not options:
+                    raise ValueError("没有匹配地点，请补充城市名称")
+                selected = options[0]["id"] if len(options) == 1 else choose(options)
+                place = next((x for x in options if x["id"] == selected), None)
+                if place is None:
+                    raise ValueError("地点编号不在候选列表")
+                cities[selected] = place
+                entry["location"] = place
+            elif name in ("fetch_weather", "fetch_air"):
+                place = cities.get(action.get("city_id"))
+                start, end, fields = action.get("start"), action.get("end"), action.get("fields")
+                if not place or type(start) is not int or type(end) is not int or not 0 <= start < end <= 24:
+                    raise ValueError("地点未确认或时段无效")
+                if not isinstance(fields, list) or not fields or not all(isinstance(f,str) for f in fields) or len(set(fields)) != len(fields):
+                    raise ValueError("字段须为非空且无重复的名称列表")
+                if not isinstance(action.get("day"), str):
+                    raise ValueError("缺少预测日期")
+                if name == "fetch_weather":
+                    tool = fetch_weather
+                else:
+                    tool = fetch_air
+                result = tool(place, fields, action["day"])
+                hourly = result["hourly"]
+                entry["units"] = result.get("hourly_units", {})
+                entry["rows"] = [
+                    {"time": stamp, **{f: hourly[f][i] if i < len(hourly.get(f, [])) else None for f in fields}}
+                    for i, stamp in enumerate(hourly["time"])
+                    if stamp[:10] == action["day"] and start <= int(stamp[11:13]) < end]
+            else:
+                raise ValueError("未知工具")
+            entry["elapsed_ms"] = round((perf_counter()-begin)*1000)
+            messages.extend([dict(role="assistant", content=key),
+                             dict(role="user", content=json.dumps(entry, ensure_ascii=False))])
+    except (ValueError, TypeError, KeyError, IndexError, OSError, DataError, EOFError) as exc:
+        status, answer = "error", str(exc)
+    return dict(question=question, model=MODEL_NAME, status=status, answer=answer, trace=trace,
+                elapsed_ms=round((perf_counter()-started)*1000))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("question")
+    args = parser.parse_args()
+    report = collect(args.question)
+    path = Path(__file__).parent / "data" / f"agent-{datetime.now():%Y%m%d-%H%M%S-%f}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
+    print(report["answer"], path, sep="\n")
+    raise SystemExit(int(report["status"] == "error"))
