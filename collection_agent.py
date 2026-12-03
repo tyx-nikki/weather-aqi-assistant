@@ -28,6 +28,56 @@ def decide(messages):
     return json.loads(choice["message"]["content"])
 
 
+FIELD_LABELS = {
+    "precipitation_probability": ("降水概率", "%"),
+    "temperature_2m": ("气温", "°C"),
+    "apparent_temperature": ("体感温度", "°C"),
+    "wind_speed_10m": ("风速", "km/h"),
+    "pm2_5": ("PM2.5", "µg/m³"),
+    "european_aqi": ("European AQI", ""),
+}
+
+EXPLANATIONS = {
+    "rain": "降水概率反映该时段出现降水的可能性。",
+    "compare": "比较同一当地时段的天气与空气质量时，可逐项查看以下预报。",
+    "forecast": "本次引用的逐小时预报如下。",
+}
+
+
+def grounded_answer(action, trace, cities):
+    available = {}
+    for entry in trace:
+        for row in entry.get("rows", []):
+            city_id = entry["args"]["city_id"]
+            for field in entry["args"]["fields"]:
+                if row.get(field) is not None:
+                    available[city_id, row["time"], field] = (
+                        row[field], entry["units"].get(field, FIELD_LABELS[field][1]))
+    references = action.get("evidence")
+    if not isinstance(references, list) or not references:
+        raise ValueError("回答须注明已采集的城市、时刻和字段")
+    evidence = []
+    explanation = EXPLANATIONS.get(action.get("explanation"), EXPLANATIONS["forecast"])
+    lines = [explanation]
+    for ref in references:
+        if not isinstance(ref, dict):
+            raise ValueError("引用格式错误")
+        key = ref.get("city_id"), ref.get("time"), ref.get("field")
+        if key not in available:
+            raise ValueError("回答引用了未采集或缺测的字段")
+        city_id, stamp, field = key
+        value, unit = available[key]
+        evidence.append(dict(city_id=city_id, time=stamp, field=field, value=value, unit=unit))
+        lines.append(f"{cities[city_id]['name']} {stamp.replace('T', ' ')} · {FIELD_LABELS[field][0]} {value}{unit}")
+    preferred = action.get("preferred_city_id")
+    if preferred is not None:
+        cited_cities = {item["city_id"] for item in evidence}
+        if len(cited_cities) < 2 or preferred not in cited_cities:
+            raise ValueError("推荐城市须来自本次比较的至少两个有依据的地点")
+        lines.insert(0, f"根据所选时段的预报，模型更推荐在{cities[preferred]['name']}跑步。")
+    return "\n".join(lines), evidence
+
+
 def choose_city(candidates):
     for item in candidates:
         print(item["id"], item["name"], item["admin1"], item["country"])
@@ -42,12 +92,16 @@ def collect(question, choose=choose_city, planner=decide):
 {{"tool":"fetch_weather","city_id":整数,"day":"YYYY-MM-DD","start":整点,"end":结束整点不含,"fields":字段数组}}。合法字段 {WEATHER_FIELDS}。
 fetch_air 参数相同，合法字段 {AIR_FIELDS}。上午6至12，下午12至18。
 降雨问题只取降水概率，比较跑步条件要比较各城市同一时间的全部天气和空气指标。最多8次工具调用。
-采集充分后输出 {{"tool":"finish","message":"结合实际数值、当地时段和单位回答，注明预测及缺失"}}。
+采集充分后输出 {{"tool":"finish","explanation":"rain、compare 或 forecast，选择一个解释类型","evidence":[{{"city_id":整数,"time":"当地逐小时原始时间","field":"实际引用字段"}}]}}。
+evidence 列出回答中实际引用的城市、整点和字段。只引用已经返回且值非空的单元格。
+比较城市适宜度时，finish 可附 preferred_city_id（优选城市编号），并引用双方同一时段的指标；条件相近时可省略。
 问题有歧义时输出 {{"tool":"clarify","message":"需补充的信息"}}。"""
     messages = [dict(role="system", content=prompt), dict(role="user", content=question)]
     cities, seen, trace = {}, set(), []
     started = perf_counter()
     status, answer = "error", ""
+    entry = None
+    evidence = []
     try:
         for _ in range(9):
             action = planner(messages)
@@ -55,11 +109,12 @@ fetch_air 参数相同，合法字段 {AIR_FIELDS}。上午6至12，下午12至1
                 raise ValueError("动作须为 JSON 对象")
             name = action.get("tool")
             if name in ("finish", "clarify"):
-                answer = action.get("message")
-                if not isinstance(answer, str) or not answer.strip():
-                    raise ValueError("模型未给出答复")
-                if name == "finish" and not any(t.get("rows") for t in trace):
-                    raise ValueError("尚无预测数据可供回答")
+                if name == "finish":
+                    answer, evidence = grounded_answer(action, trace, cities)
+                else:
+                    answer = action.get("message")
+                    if not isinstance(answer, str) or not answer.strip():
+                        raise ValueError("模型未给出澄清问题")
                 status = name
                 break
             key = json.dumps(action, sort_keys=True)
@@ -74,6 +129,7 @@ fetch_air 参数相同，合法字段 {AIR_FIELDS}。上午6至12，下午12至1
                 if not isinstance(city, str) or not 1 <= len(city.strip()) <= 50:
                     raise ValueError("无效城市")
                 options = find_cities(city)
+                entry["raw_candidates"] = options
                 if not options:
                     raise ValueError("没有匹配地点，请补充城市名称")
                 selected = options[0]["id"] if len(options) == 1 else choose(options)
@@ -96,20 +152,26 @@ fetch_air 参数相同，合法字段 {AIR_FIELDS}。上午6至12，下午12至1
                 else:
                     tool = fetch_air
                 result = tool(place, fields, action["day"])
+                entry["raw_response"] = result
                 hourly = result["hourly"]
                 entry["units"] = result.get("hourly_units", {})
                 entry["rows"] = [
-                    {"time": stamp, **{f: hourly[f][i] if i < len(hourly.get(f, [])) else None for f in fields}}
+                    {"time": stamp, **{f: hourly.get(f, [])[i] if i < len(hourly.get(f, [])) else None for f in fields}}
                     for i, stamp in enumerate(hourly["time"])
                     if stamp[:10] == action["day"] and start <= int(stamp[11:13]) < end]
             else:
                 raise ValueError("未知工具")
             entry["elapsed_ms"] = round((perf_counter()-begin)*1000)
+            context = {key: value for key, value in entry.items() if key not in ("raw_response", "raw_candidates")}
+            entry = None
             messages.extend([dict(role="assistant", content=key),
-                             dict(role="user", content=json.dumps(entry, ensure_ascii=False))])
+                             dict(role="user", content=json.dumps(context, ensure_ascii=False))])
     except (ValueError, TypeError, KeyError, IndexError, OSError, DataError, EOFError) as exc:
         status, answer = "error", str(exc)
-    return dict(question=question, model=MODEL_NAME, status=status, answer=answer, trace=trace,
+        if entry is not None:
+            entry.update(error=answer, elapsed_ms=round((perf_counter()-begin)*1000))
+    return dict(question=question, model=MODEL_NAME, date=today.isoformat(), status=status, answer=answer,
+                trace=trace, cited_evidence=evidence,
                 elapsed_ms=round((perf_counter()-started)*1000))
 
 
