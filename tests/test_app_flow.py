@@ -1,8 +1,10 @@
 import io,json,tempfile,unittest
 from datetime import date,datetime,timedelta
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
+import api_client
 import app as server
 import parser
 from api_client import DataError
@@ -16,7 +18,6 @@ class AppFlowTests(unittest.TestCase):
   self.w=dict(timezone='Asia/Shanghai',hourly=dict(time=[self.day+'T12:00',self.day+'T13:00'],temperature_2m=[20,21],precipitation_probability=[10,75],wind_speed_10m=[5,20]))
   self.a=dict(timezone='Asia/Shanghai',hourly=dict(time=[self.day+'T12:00',self.day+'T13:00'],pm2_5=[10,55],european_aqi=[20,70]))
  def tearDown(self):self.dbpatch.stop();self.tmp.cleanup()
- def query(self,body=None):return self.c.post('/api/forecast',json=body or self.query)
  def test_collection_cache_export_and_replay(self):
   with patch.object(server,'find_cities',return_value=[CITY]),patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)) as fetch:
    first=self.c.post('/api/forecast',json=self.query);second=self.c.post('/api/forecast',json=self.query)
@@ -46,6 +47,125 @@ class AppFlowTests(unittest.TestCase):
   for value in [[],None,0]:self.assertEqual(self.c.post('/api/parse',json=value).status_code,400)
   self.assertEqual(self.c.post('/api/parse',json={'text':123}).status_code,400)
 
+ def test_trip_preview_retry_and_persisted_recommendation(self):
+  self.w["hourly"]["apparent_temperature"] = [17,11]
+  self.w["hourly"]["precipitation_probability"] = [0,45]
+  self.a["hourly"]["pm2_5"] = [55,10]
+  query = dict(self.query, activity="骑行", departure_hour=12, return_hour=13)
+  with patch.object(server,'find_cities',return_value=[CITY]),patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)) as fetch,patch.object(server,'model_available',return_value=True):
+   preview = self.query_post(query)
+   self.assertIsNone(preview["recommendation"])
+   self.assertNotIn("outfit", preview)
+   self.assertEqual(preview["trip_evidence"]["apparent_temperature_change"], -6)
+   self.assertIn("PM2.5 55", preview["trip_evidence"]["legs"][0]["advice"]["reasons"][0])
+   route = f'/api/history/{preview["query_id"]}'
+   reply = dict(departure="穿薄长袖", carry="带外套和骑行雨衣", return_adjustment="返程穿上外套")
+   with patch("recommendations.request_model_json", side_effect=[parser.ModelTimeout("生成超时，请重试"), (reply, {"model":"fixture"})]) as model:
+    self.assertEqual(self.c.post(route + "/recommendation").status_code, 504)
+    self.assertIsNone(self.c.get(route).json["recommendation"])
+    generated = self.c.post(route + "/recommendation").json
+    self.assertEqual(self.c.post(route + "/recommendation").json, generated)
+    self.assertEqual(model.call_count, 2)
+   fetch.assert_called_once()
+  self.assertEqual(self.c.get(route).json["recommendation"], generated)
+  self.assertEqual(self.c.get(route + "/export.json").json["recommendation"], generated)
+  csv_rows = self.c.get(route + "/export.csv").data.decode("utf-8-sig")
+  self.assertIn("体感 °C", csv_rows)
+  self.assertIn(f"去程,{self.day}T12:00,20,17", csv_rows)
+  self.assertIn(f"返程,{self.day}T13:00,21,11", csv_rows)
+
+ def test_single_leg_missing_weather_and_model(self):
+  with patch.object(server,'find_cities',return_value=[CITY]),patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)),patch.object(server,'model_available',return_value=False):
+   preview = self.query_post(dict(self.query, departure_hour=8))
+   self.assertEqual(len(preview["trip_evidence"]["legs"]), 1)
+   self.assertIsNone(preview["trip_evidence"]["legs"][0]["apparent_temperature"])
+   self.assertEqual(self.c.post(f'/api/history/{preview["query_id"]}/recommendation').status_code, 503)
+
+ def test_model_cannot_select_blocked_window(self):
+  w, a = self.w["hourly"], self.a["hourly"]
+  for field in (w, a):
+   field["time"] = [f"{self.day}T{hour}:00" for hour in (12,13,14,15)]
+  w.update(temperature_2m=[20]*4, precipitation_probability=[5,5,5,90], wind_speed_10m=[10,11,20,10])
+  a.update(pm2_5=[5]*4, european_aqi=[10]*4)
+  with patch.object(server,'find_cities',return_value=[CITY]),patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)),patch.object(server,'model_available',return_value=True):
+   for pref, hour in (("怕风",12),("尽量晚出发",13)):
+    with patch.object(server, "model_available", return_value=False):
+     preview = self.query_post(dict(self.query, duration_hours=2, preference=pref))
+    self.assertEqual(len(preview["activity_candidates"]), 2)
+    self.assertEqual(preview["activity_window"]["id"], f"{self.day}T12:00")
+    self.assertEqual(preview["recommendation"]["method"], "rule")
+    self.assertEqual(preview["recommendation"]["window"]["start"], f"{self.day}T{hour}:00")
+   pref = "尽量晚，但风明显更大就早点走"
+   preview = self.query_post(dict(self.query, duration_hours=2, preference=pref))
+   route = f'/api/history/{preview["query_id"]}'
+   with patch("recommendations.request_model_json", return_value=({"window_id": f"{self.day}T14:00", "reason":"测试"}, {"model":"fixture"})):
+    self.assertEqual(self.c.post(route + "/recommendation").status_code, 502)
+   with patch("recommendations.request_model_json", return_value=({"window_id": f"{self.day}T12:00", "reason":pref}, {"model":"fixture"})):
+    self.assertEqual(self.c.post(route + "/recommendation").json["window"]["id"], f"{self.day}T12:00")
+   one = self.query_post(dict(self.query, duration_hours=3, preference="怕风"))
+   self.assertEqual(len(one["activity_candidates"]), 1)
+   self.assertNotIn("recommendation", one)
+   none = self.query_post(dict(self.query, duration_hours=4, preference="怕风"))
+   self.assertEqual(none["activity_candidates"], [])
+   self.assertNotIn("recommendation", none)
+
+ def test_invalid_upstream_pair_preserves_cache(self):
+  with patch.object(server,'find_cities',return_value=[CITY]):
+   with patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)):
+    initial = self.query_post(self.query)
+   with patch.object(server,'fetch_forecasts',return_value=(self.w, {"hourly":{"time": self.a["hourly"]["time"]}})):
+    stale = self.query_post(dict(self.query, refresh=True))
+   self.assertEqual(stale["source_mode"], "stale")
+   self.assertEqual(stale["rows"], initial["rows"])
+   self.assertIn("空气质量", stale["fallback_reason"])
+   again = self.query_post(self.query)
+   self.assertEqual(again["source_mode"], "cache")
+   for key in ("rows", "activity_window", "fetched_at"):
+    self.assertEqual(again[key], initial[key])
+
+ def test_invalid_air_without_cache_or_with_one_missing_hour(self):
+  with patch.object(server, "find_cities", return_value=[CITY]):
+   with patch.object(server, "fetch_forecasts", return_value=(self.w, {"hourly": {"time": self.a["hourly"]["time"]}})):
+    response = self.c.post("/api/forecast", json=self.query)
+    self.assertEqual(response.status_code, 502)
+    self.assertIn("空气质量", response.json["error"])
+   self.a["hourly"]["pm2_5"][0] = None
+   with patch.object(server, "fetch_forecasts", return_value=(self.w, self.a)):
+    preview = self.query_post(self.query)
+    self.assertEqual(preview["source_mode"], "live")
+    self.assertIsNone(preview["rows"][0]["pm2_5"])
+    self.assertEqual(preview["rows"][1]["pm2_5"], 55)
+
+ def test_trip_sentences_through_api(self):
+  for text, arrival in (("明天在上海早上八点骑车出门，晚上六点回家", 18),
+                        ("明天早上八点在上海骑车上课，中午一点回家", 13)):
+   response = self.c.post("/api/parse", json={"text": text, "method": "auto"})
+   self.assertEqual(response.status_code, 200)
+   actual = response.json
+   self.assertEqual([actual[k] for k in ("city", "activity", "departure_hour", "return_hour")],
+                    ["上海", "骑行", 8, arrival])
+
+ def test_benchmark_uses_same_city_and_compares_target_day(self):
+  import verify_live
+  with patch.object(verify_live, "fetch_weather", return_value=self.w) as weather, patch.object(
+       verify_live, "fetch_air", return_value=self.a) as air, patch.object(
+       verify_live, "fetch_forecasts", return_value=(self.w, self.a)) as parallel:
+   runs = verify_live.benchmark(CITY, self.day)
+   for tool in (weather, air, parallel):
+    self.assertEqual(tool.call_count, 3)
+    self.assertTrue(all(call.args == (CITY,) for call in tool.call_args_list))
+  self.assertEqual(len(runs), 3)
+  for run in runs:
+   self.assertEqual(set(run["elapsed_ms"]), {"serial", "parallel"})
+   self.assertEqual(run["rows"], {"serial": 2, "parallel": 2})
+   self.assertTrue(run["matching_merged_rows"])
+
+ def query_post(self, query):
+  response = self.c.post('/api/forecast', json=query)
+  self.assertEqual(response.status_code, 200, response.json)
+  return response.json
+
+
 class ParserFlowTests(unittest.TestCase):
  def test_explicit_date_is_calculated_after_model_extracts(self):
   data={'choices':[{'finish_reason':'stop','message':{'content':json.dumps(dict(city='杭州',date='',period='晚上',activity='骑行'),ensure_ascii=False)}}],'model':'test','usage':{}}
@@ -65,5 +185,32 @@ class ParserFlowTests(unittest.TestCase):
   self.assertEqual(parser.rule_parse('明天下午在呼和浩特跑步')['city'],'呼和浩特')
  def test_best_hour_excludes_incomplete_rows(self):
   self.assertIsNone(best_hour([{'complete':False}]))
+
+class TripParserTests(unittest.TestCase):
+ def test_round_trip_and_clarification(self):
+  today = date(2026,12,2)
+  base = "明天早上八点在上海骑车上课"
+  parsed = parser.trip_parse(base+"，晚上六点回家，穿什么？", "auto", today)
+  self.assertEqual((parsed["date"], parsed["city"], parsed["activity"], parsed["departure_hour"], parsed["return_hour"]),
+                   ("2026-12-03","上海","骑行",8,18))
+  self.assertIsNone(parser.trip_parse(base+"，穿什么？", "auto", today)["return_hour"])
+  for text in ("，晚上回来", "，晚上六点半回来", "晚上回来", "，早上七点回来"):
+   self.assertTrue(parser.trip_parse(base + text, "auto", today)["clarification"])
+  self.assertIsNone(parser.trip_parse("明天下午在上海跑步", "auto", today))
+
+
+class ParallelCollectionTests(unittest.TestCase):
+ def test_both_sources_start_before_either_returns(self):
+  barrier = Barrier(2, timeout=3)
+
+  def fetch(source):
+   def reply(city):
+    barrier.wait()
+    return (source, city["id"])
+   return reply
+
+  with patch.object(api_client, "fetch_weather", side_effect=fetch("weather")), patch.object(api_client, "fetch_air", side_effect=fetch("air")):
+   self.assertEqual(api_client.fetch_forecasts(CITY), (("weather", CITY["id"]), ("air", CITY["id"])))
+
 
 if __name__=='__main__':unittest.main()

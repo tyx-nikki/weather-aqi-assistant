@@ -3,6 +3,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 from config import REQUEST_TIMEOUT
@@ -88,4 +89,7 @@ def fetch_air(city, fields=AIR_FIELDS, day=None):
 
 
 def fetch_forecasts(city):
-    return fetch_weather(city), fetch_air(city)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        weather = executor.submit(fetch_weather, city)
+        air = executor.submit(fetch_air, city)
+        return weather.result(), air.result()

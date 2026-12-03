@@ -3,3 +3,10 @@
 .actions,.results-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.check{font-size:14px;font-weight:400;display:flex;align-items:center;gap:7px}.check input{width:auto;margin:0}.results-heading h2{margin-bottom:0}.results-heading nav{display:flex;gap:16px}a{color:#09616a}#best-hour{color:#09616a;font-weight:600;font-size:15px}#history{min-width:0;flex:1}.actions{justify-content:flex-start}td:first-child{white-space:nowrap}@media(max-width:700px){.actions,.results-heading{align-items:flex-start;flex-wrap:wrap}.inline select{flex-basis:100%}}
 
 [hidden]{display:none!important}
+
+#trip-basis,#ai-panel{margin:16px 0;padding:16px;border:1px solid #dce8ea;border-radius:12px;background:#f4f9fa}
+#trip-basis h3,#ai-panel h3{margin:0 0 8px}
+#trip-legs{padding-left:22px;margin:0}
+#trip-legs p,#ai-content p{margin:8px 0}
+#temperature-change{margin-bottom:0;font-weight:600}
+#retry-ai{margin-top:10px}

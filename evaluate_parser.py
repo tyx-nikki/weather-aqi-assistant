@@ -112,13 +112,20 @@ def summarize(rows):
 
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument("--date",default=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())
-    ap.add_argument("--rule-only",action="store_true");args=ap.parse_args()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--date", default=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())
+    ap.add_argument("--rule-only", action="store_true")
+    ap.add_argument("--output", type=Path, default=Path(__file__).parent / "data" / "parser_evaluation.json",
+                    help="JSON 输出路径，CSV 使用相同文件名。")
+    args = ap.parse_args()
     today=date.fromisoformat(args.date);labeled=cases(today)
     report=dict(generated_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(),reference_date=args.date,
         dataset_note="48条人工编写并标注语句；日期基准统一；每方法每句运行1次；按最终交付字段计分。",results={},summary={})
     methods=["rule"]+(["model"] if model_available() and not args.rule_only else [])
-    path=Path(__file__).parent/"data"/"parser_evaluation.json";path.parent.mkdir(exist_ok=True)
+    path = args.output
+    if path.suffix.lower() != ".json":
+        ap.error("--output 必须为 .json 文件")
+    path.parent.mkdir(exist_ok=True, parents=True)
     for method in methods:
         rows=run(method,labeled,today);report["results"][method]=rows;report["summary"][method]=summarize(rows)
         path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
