@@ -17,26 +17,49 @@ _city_cache = {}
 _cache_lock = Lock()
 
 
+_timings = []
+_timing_enabled = False
+
+
+def measure_requests(enabled):
+    global _timing_enabled
+    _timing_enabled = enabled
+    with _cache_lock:
+        records = list(_timings)
+        _timings.clear()
+    return records
+
+
 def get_json(base_url, params):
     url = base_url + "?" + urllib.parse.urlencode(params)
     request = urllib.request.Request(url, headers={"User-Agent": "course-travel-assistant/1.0"})
     for attempt in range(2):
+        started = time.perf_counter()
+        meta = dict(host=urllib.parse.urlsplit(base_url).hostname, attempt=attempt+1)
         try:
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                meta["headers_ms"] = round((time.perf_counter()-started)*1000)
                 data = json.load(response)
+                meta["status"] = response.status
             if not isinstance(data, dict) or data.get("error"):
                 raise DataError("数据接口返回了无效响应")
             return data
         except urllib.error.HTTPError as exc:
+            meta["status"] = exc.code
             if attempt == 0 and (exc.code == 429 or exc.code >= 500):
                 time.sleep(.3)
                 continue
             raise DataError(f"数据接口请求失败（HTTP {exc.code}），请稍后重试") from None
-        except (urllib.error.URLError, TimeoutError, ValueError):
+        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            meta["status"] = type(exc).__name__
             if attempt == 0:
                 time.sleep(.3)
                 continue
             raise DataError("数据接口连接超时或响应异常，请重试或查看历史记录") from None
+        finally:
+            if _timing_enabled:
+                with _cache_lock:
+                    _timings.append(dict(meta, total_with_backoff_ms=round((time.perf_counter()-started)*1000)))
 
 
 def find_cities(name):

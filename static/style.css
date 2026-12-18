@@ -10,3 +10,10 @@
 #trip-legs p,#ai-content p{margin:8px 0}
 #temperature-change{margin-bottom:0;font-weight:600}
 #retry-ai{margin-top:10px}
+
+#weather-alerts{margin:1rem 0;padding:.85rem 1rem;border:1px solid #dec996;border-radius:12px;background:#fffaf0}
+#weather-alerts h3,#weather-alert-list h4{margin:0 0 .35rem}
+#weather-alert-list{list-style:none;margin:0;padding:0}
+#weather-alert-list li{border-top:1px solid #e9dcc1;padding:.6rem 0;overflow-wrap:anywhere}
+#weather-alert-list p{white-space:pre-line;margin:.4rem 0}
+#weather-alert-attribution:empty,#weather-alert-list:empty{display:none}

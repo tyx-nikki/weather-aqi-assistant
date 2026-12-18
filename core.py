@@ -31,11 +31,39 @@ def _columns(payload, names):
     }
 
 
+def normalize_units(payload, names):
+    units = payload.get("hourly_units")
+    # Legacy snapshots without metadata used Open-Meteo defaults.
+    if units is None:
+        return payload
+    if not isinstance(units, dict):
+        raise ValueError("单位元数据无效")
+    if not isinstance(payload.get("hourly"), dict):
+        raise ValueError("预测响应缺少逐小时数据")
+    hourly = dict(payload["hourly"])
+    allowed = {"wind_speed_10m": ("km/h", "kmh", "m/s", "mph"),
+               "precipitation_probability": ("%",), "pm2_5": ("ug/m³", "ug/m3", "mg/m³", "mg/m3"),
+               "european_aqi": ("EAQI", "European AQI")}
+    for key in names:
+        if key not in hourly:
+            continue
+        unit = str(units.get(key, "")).replace("μ", "u").replace("µ", "u")
+        if unit not in allowed.get(key, ("°C", "°F")):
+            raise ValueError(f"{key} 单位缺失或不支持：{unit}")
+        factor = {"m/s": 3.6, "mph": 1.609344, "mg/m³": 1000, "mg/m3": 1000}.get(unit)
+        if (factor or unit == "°F") and isinstance(hourly[key], list):
+            hourly[key] = [round(x * factor if factor else (x - 32) / 1.8, 6)
+                           if type(x) in (float, int) else None for x in hourly[key]]
+    return {**payload, "hourly": hourly}
+
+
 def merge_forecasts(weather, air):
     if weather.get("timezone") and air.get("timezone") and weather["timezone"] != air["timezone"]:
         raise ValueError("天气与空气质量时区不一致，不能直接按当地小时融合")
     weather_names = ("temperature_2m", "precipitation_probability", "wind_speed_10m")
     air_names = ("pm2_5", "european_aqi")
+    weather = normalize_units(weather, (*weather_names, "apparent_temperature"))
+    air = normalize_units(air, air_names)
     w = _columns(weather, (*weather_names, "apparent_temperature"))
     a = _columns(air, air_names)
     rows = []
@@ -78,7 +106,7 @@ def evaluate(row, activity):
         reasons.append(f"气温 {temperature}°C（跑步时留意高温）")
     if not row["complete"]:
         return {"level": "数据不完整", "reasons": ["该小时缺少天气或空气质量预测", *reasons]}
-    return {"level": ["较适合", "需留意", "暂不推荐"][level],
+    return {"activity": activity, "level": ["较适合", "需留意", "暂不推荐"][level],
             "reasons": reasons or ["所选指标未达到项目风险阈值"]}
 
 
@@ -98,12 +126,30 @@ def best_hour(rows):
         return None
     chosen = min(usable, key=hour_rank)
     return {"time": chosen["time"], "level": chosen["advice"]["level"],
-            "reasons": chosen["advice"]["reasons"], "method": "先比较提示等级，再比较四项指标相对阈值之和"}
+            "reasons": chosen["advice"]["reasons"], "method": "先比较提示等级，再按活动比较降水、风、空气和温度偏离度"}
+
+
+# Project heuristics. Air indicators share one budget to avoid double counting.
+WEIGHTS = {"步行": (.30, .15, .25, .30), "通勤": (.35, .2, .25, .2),
+           "骑行": (.35, .30, .15, .20), "跑步": (.20, .15, .40, .25)}
+
+
+def score_parts(row):
+    activity = row["advice"].get("activity", "步行")
+    temp = row.get("apparent_temperature")
+    if temp is None:
+        temp = row.get("temperature_2m")
+    t = THRESHOLDS
+    values = (row["precipitation_probability"]/t["rain_avoid"], row["wind_speed_10m"]/t["wind_avoid"],
+              max(row["pm2_5"]/t["pm25_avoid"], row["european_aqi"]/t["aqi_avoid"]),
+              abs(temp - (16 if activity == "跑步" else 20))/20 if temp is not None else 0)
+    return dict(zip(("降水", "风速", "空气", "温度"),
+                    (a*b for a, b in zip(values, WEIGHTS.get(activity, WEIGHTS["步行"])))))
 
 
 def hour_rank(row):
     level = {"较适合": 0, "需留意": 1, "暂不推荐": 2}[row["advice"]["level"]]
-    score = row["precipitation_probability"]/70 + row["wind_speed_10m"]/40 + row["pm2_5"]/50 + row["european_aqi"]/80
+    score = sum(score_parts(row).values())
     return level, score, row["time"]
 
 
@@ -137,6 +183,8 @@ def ranked_activity_windows(rows, duration, earliest):
                       max_wind=max(row["wind_speed_10m"] for row in window),
                       max_pm25=max(row["pm2_5"] for row in window),
                       max_aqi=max(row["european_aqi"] for row in window))
+        result["contributions"] = {key: round(sum(score_parts(row)[key] for row in window)/duration, 4)
+                                   for key in score_parts(window[0])}
         candidates.append((priority, result))
     if candidates:
         ranked = [result for _, result in sorted(candidates, key=lambda item: item[0])]

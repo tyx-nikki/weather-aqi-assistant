@@ -5,6 +5,7 @@ from pathlib import Path
 
 from collection_agent import collect
 from collection_reference import run
+from core import evaluate, hour_rank, merge_forecasts
 from parser import model_available
 
 
@@ -17,6 +18,35 @@ def returned_cells(trace):
     return sum(len(values) for entry in trace for name, values
                in entry.get("raw_response", {}).get("hourly", {}).items()
                if name != "time" and isinstance(values, list))
+
+
+def city_conclusion(case, agent, ids):
+    if len(ids) != 2:
+        return None
+    preferred = agent.get("recommended_city_id")
+    hours = set(case.get("requested_hours", []))
+    scores = {}
+    for name, city_id in ids.items():
+        sources = {entry["tool"]: entry["raw_response"] for entry in case["trace"]
+                   if entry.get("city") == name and "raw_response" in entry}
+        if "fetch_weather" not in sources or "fetch_air" not in sources:
+            break
+        ranks = []
+        for row in merge_forecasts(sources["fetch_weather"], sources["fetch_air"]):
+            if row["complete"] and row["time"] in hours:
+                row["advice"] = evaluate(row, "跑步")
+                ranks.append(hour_rank(row))
+        if not ranks or len(ranks) != len(hours):
+            break
+        scores[city_id] = max(rank[0] for rank in ranks), sum(rank[1] for rank in ranks)
+    if len(scores) != 2:
+        return dict(status="参考数据不足", recommended_city_id=preferred)
+    winners = [city for city, score in scores.items() if score == min(scores.values())]
+    if preferred is None:
+        status = "未给出优选城市"
+    else:
+        status = "与规则一致" if winners == [preferred] else "参考规则同分" if len(winners) == 2 else "与规则不一致"
+    return dict(status=status, recommended_city_id=preferred, reference_best_city_ids=winners)
 
 
 def compare(case, agent):
@@ -48,7 +78,8 @@ def compare(case, agent):
     verified = sum(item.get("value") is not None and
                    item["value"] == raw_values.get((item["city_id"], item["time"], item["field"]))
                    for item in citations)
-    return dict(answer_numeric_total=len(citations), answer_numeric_correct=verified,
+    return dict(city_conclusion_check=city_conclusion(case, agent, ids),
+                answer_numeric_total=len(citations), answer_numeric_correct=verified,
                 answer_numeric_accuracy=verified / len(citations) if citations else None,
                 field_cell_coverage=len(actual & expected) / len(expected) if expected else None,
                 reference_cells=len(expected), matched_cells=len(actual & expected),

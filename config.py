@@ -7,6 +7,8 @@ MODEL_API_KEY = os.getenv("MODEL_API_KEY", "")
 MODEL_NAME = os.getenv("MODEL_NAME", "")
 REQUEST_TIMEOUT = 12
 MODEL_TIMEOUT = 45
+QWEATHER_API_HOST = os.getenv("QWEATHER_API_HOST", "")
+QWEATHER_API_KEY = os.getenv("QWEATHER_API_KEY", "")
 CACHE_SECONDS = 900
 
 # Project demonstration thresholds, not medical or official travel guidance.

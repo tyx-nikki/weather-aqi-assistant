@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from api_client import AIR_FIELDS, WEATHER_FIELDS, DataError, fetch_air, fetch_weather, find_cities
 from config import MODEL_API_KEY, MODEL_BASE_URL, MODEL_NAME, MODEL_TIMEOUT
-from parser import model_available
+from parser import _CLOCK, _clock_hour, explicit_date, model_available
 
 
 def decide(messages):
@@ -23,7 +23,7 @@ def decide(messages):
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + MODEL_API_KEY})
     with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT) as response:
         choice = json.load(response)["choices"][0]
-    if choice["finish_reason"] != "stop":
+    if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
         raise ValueError("模型输出未正常结束")
     return json.loads(choice["message"]["content"])
 
@@ -44,7 +44,55 @@ EXPLANATIONS = {
 }
 
 
-def grounded_answer(action, trace, cities):
+def comparison_hours(question, today):
+    normalized = question.replace("明早", "明天早上").replace("明晚", "明天晚上")
+    try:
+        day = explicit_date(normalized, today)
+    except ValueError:
+        return set()
+    if not day:
+        return set()
+    if _CLOCK.search(question):
+        hour = _clock_hour(question)
+        hours = [] if hour is None else [hour]
+    else:
+        periods = [(("上午", "早上", "明早"), range(6, 12)), (("下午",), range(12, 18)),
+                   (("晚上", "明晚"), range(18, 24)), (("全天",), range(24))]
+        matches = [hours for words, hours in periods if any(word in question for word in words)]
+        hours = matches[0] if len(matches) == 1 else []
+    return {f"{day}T{hour:02}:00" for hour in hours}
+
+
+RUNNING_COMPARISON_FIELDS = (
+    "temperature_2m", "precipitation_probability", "wind_speed_10m", "pm2_5", "european_aqi",
+)
+
+
+def comparison_gaps(evidence, cities, hours, require_running_fields=False):
+    if len(cities) < 2:
+        return ["需要至少两个已确认地点"]
+    if hours is not None and not hours:
+        return ["请明确比较日期和当地整点或时段"]
+    cited = {city: {(item["time"], item["field"], item["unit"]) for item in evidence
+                    if item["city_id"] == city} for city in cities}
+    shared = set.intersection(*cited.values())
+    if require_running_fields:
+        if not hours:
+            return ["请明确比较日期和当地整点或时段"]
+        gaps = []
+        for stamp in sorted(hours):
+            missing = [FIELD_LABELS[field][0] for field in RUNNING_COMPARISON_FIELDS
+                       if (stamp, field, FIELD_LABELS[field][1]) not in shared]
+            if missing:
+                gaps.append(f"{stamp} 缺少可比依据：{'、'.join(missing)}")
+        return gaps
+    shared_hours = {stamp for stamp, field, unit in shared}
+    if hours is None:
+        return [] if shared else ["各地缺少同一整点、同指标且同单位的引用"]
+    return [f"{stamp} 缺少各地可比的同指标、同单位引用" for stamp in sorted(hours - shared_hours)]
+
+
+def _grounded_result(action, trace, cities, hours):
     available = {}
     for entry in trace:
         for row in entry.get("rows", []):
@@ -70,12 +118,21 @@ def grounded_answer(action, trace, cities):
         evidence.append(dict(city_id=city_id, time=stamp, field=field, value=value, unit=unit))
         lines.append(f"{cities[city_id]['name']} {stamp.replace('T', ' ')} · {FIELD_LABELS[field][0]} {value}{unit}")
     preferred = action.get("preferred_city_id")
-    if preferred is not None:
-        cited_cities = {item["city_id"] for item in evidence}
-        if len(cited_cities) < 2 or preferred not in cited_cities:
-            raise ValueError("推荐城市须来自本次比较的至少两个有依据的地点")
-        lines.insert(0, f"根据所选时段的预报，模型更推荐在{cities[preferred]['name']}跑步。")
-    return "\n".join(lines), evidence
+    if preferred is not None or action.get("explanation") == "compare":
+        gaps = comparison_gaps(evidence, cities, hours, require_running_fields=preferred is not None)
+        if preferred is not None and preferred not in cities:
+            gaps.append("优选地点未经确认")
+        if gaps:
+            preferred = None
+            lines.insert(0, "比较依据不足：" + "；".join(gaps) + "。")
+        elif preferred is not None:
+            lines.insert(0, f"根据所选时段的预报，模型更推荐在{cities[preferred]['name']}跑步。")
+    return "\n".join(lines), evidence, preferred
+
+
+def grounded_answer(action, trace, cities, hours=None):
+    answer, evidence, _ = _grounded_result(action, trace, cities, hours)
+    return answer, evidence
 
 
 def choose_city(candidates):
@@ -94,7 +151,7 @@ fetch_air 参数相同，合法字段 {AIR_FIELDS}。上午6至12，下午12至1
 降雨问题只取降水概率，比较跑步条件要比较各城市同一时间的全部天气和空气指标。最多8次工具调用。
 采集充分后输出 {{"tool":"finish","explanation":"rain、compare 或 forecast，选择一个解释类型","evidence":[{{"city_id":整数,"time":"当地逐小时原始时间","field":"实际引用字段"}}]}}。
 evidence 列出回答中实际引用的城市、整点和字段。只引用已经返回且值非空的单元格。
-比较城市适宜度时，finish 可附 preferred_city_id（优选城市编号），并引用双方同一时段的指标；条件相近时可省略。
+比较城市适宜度时，finish 可附 preferred_city_id（优选城市编号），仅用于跑步条件比较。给出优选城市时，须在问题要求的每个整点引用两地的气温、降水概率、风速、PM2.5 和 European AQI，且单位一致；条件相近或依据不足时可省略。
 问题有歧义时输出 {{"tool":"clarify","message":"需补充的信息"}}。"""
     messages = [dict(role="system", content=prompt), dict(role="user", content=question)]
     cities, seen, trace = {}, set(), []
@@ -102,6 +159,7 @@ evidence 列出回答中实际引用的城市、整点和字段。只引用已�
     status, answer = "error", ""
     entry = None
     evidence = []
+    recommended_city_id = None
     try:
         for _ in range(9):
             action = planner(messages)
@@ -110,7 +168,9 @@ evidence 列出回答中实际引用的城市、整点和字段。只引用已�
             name = action.get("tool")
             if name in ("finish", "clarify"):
                 if name == "finish":
-                    answer, evidence = grounded_answer(action, trace, cities)
+                    comparing = action.get("preferred_city_id") is not None or action.get("explanation") == "compare"
+                    hours = comparison_hours(question, today) if comparing else None
+                    answer, evidence, recommended_city_id = _grounded_result(action, trace, cities, hours)
                 else:
                     answer = action.get("message")
                     if not isinstance(answer, str) or not answer.strip():
@@ -171,7 +231,7 @@ evidence 列出回答中实际引用的城市、整点和字段。只引用已�
         if entry is not None:
             entry.update(error=answer, elapsed_ms=round((perf_counter()-begin)*1000))
     return dict(question=question, model=MODEL_NAME, date=today.isoformat(), status=status, answer=answer,
-                trace=trace, cited_evidence=evidence,
+                trace=trace, cited_evidence=evidence, recommended_city_id=recommended_city_id,
                 elapsed_ms=round((perf_counter()-started)*1000))
 
 

@@ -25,6 +25,7 @@ def run(warm_geocoding=False):
     for question, locations, hours, calls in cases:
         trace, full_trace = [], []
         case = {"question": question, "trace": trace, "full_trace": full_trace,
+                "requested_hours": [f"{day}T{hour:02}:00" for hour in hours],
                 "expected_status": "finish" if locations else "clarify"}
         report["cases"].append(case)
         case_started = perf_counter()

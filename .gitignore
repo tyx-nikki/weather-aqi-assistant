@@ -8,3 +8,5 @@ data/
 .pytest_cache/
 .idea/
 .vscode/
+*.sqlite3
+*.sqlite3-*

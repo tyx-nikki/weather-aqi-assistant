@@ -1,7 +1,23 @@
 const $ = id => document.getElementById(id);
 let viewVersion = 0;
-const localDate = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-$('date').value = localDate; $('date').min=localDate; const endDate=new Date(localDate+'T00:00:00+08:00');endDate.setDate(endDate.getDate()+4);$('date').max=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(endDate);
+let relativeDays = 0;
+
+function updateCityDates(city, now = new Date()) {
+  const today = new Intl.DateTimeFormat('en-CA', {timeZone: city.timezone,
+    year: 'numeric', month: '2-digit', day: '2-digit'}).format(now);
+  function dateAfter(days) {
+    const date = new Date(today + 'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+  const input = $('date');
+  input.min = today;
+  input.max = dateAfter(4);
+  if (relativeDays !== null) input.value = dateAfter(relativeDays);
+  $('local-date-note').textContent = `按${city.name}当地日期，明天为 ${dateAfter(1)}。`;
+}
+updateCityDates({name: '上海', timezone: 'Asia/Shanghai'});
+$('date').oninput = () => { relativeDays = null; };
 $('mode').onchange = () => {
   const trip = $('mode').value === 'trip';
   for (const id of ['depart-label','return-label']) $(id).hidden = !trip;
@@ -14,9 +30,14 @@ async function post(path, body) {
 }
 async function parse(method) {
   $('parse-status').textContent = '正在解析…'; const buttons=[$('parse-auto'),$('parse-rule'),$('parse-model')];const disabled=buttons.map(x=>x.disabled);buttons.forEach(x=>x.disabled=true);
-  try { const {response,data} = await post('/api/parse',{text:$('sentence').value,method});
+  const sentence = $('sentence').value;
+  try { const {response,data} = await post('/api/parse',{text:sentence,method});
     if (!response.ok) throw Error(data.error);
     for (const [id,key] of [['city','city'],['date','date'],['period','period'],['activity','activity']]) $(id).value=data[key];
+    const relative = sentence.match(/今天|明天|后天/);
+    relativeDays = relative && !/\d{4}-\d{2}-\d{2}/.test(sentence)
+      ? {今天: 0, 明天: 1, 后天: 2}[relative[0]] : null;
+    $('local-date-note').textContent = '确认地点后按当地日期查询。';
     $('mode').value = data.mode || 'window';
     $('mode').onchange();
     $('pending-return').hidden = !data.return_required || data.return_hour != null;
@@ -49,7 +70,7 @@ async function search(selected_city=null) {
       const label=document.createElement('strong');label.textContent='请选择准确的城市：';box.append(label);
       for(const city of data.candidates){const button=document.createElement('button');
         button.textContent=[city.name,city.admin1,city.country].filter(Boolean).join(' · ');
-        button.onclick=()=>search(city.id);box.append(button);}box.hidden=false;
+        button.onclick=()=>{updateCityDates(city); search(city.id);};box.append(button);}box.hidden=false;
       $('status').textContent='请确认地点后查询。';return;
     }
     if(!response.ok) throw Error(data.error||'查询失败');
@@ -107,11 +128,11 @@ function windowDetails(value) {
 function renderRecommendation(data) {
   const trip = data.query.departure_hour != null;
   const content = $('ai-content');
-  $('ai-title').textContent = trip ? '穿搭建议' : '按偏好推荐时段';
+  $('ai-title').textContent = trip ? 'AI 穿搭建议' : '按偏好推荐时段';
   $('retry-ai').hidden = true;
   content.replaceChildren();
   const ai = data.recommendation;
-  $('ai-panel').hidden = !trip && !ai && !('recommendation' in data) && !data.query.preference;
+  $('ai-panel').hidden = (trip && data.rule_outfit && !ai && (data.snapshot || !data.recommendation_available)) || !trip && !ai && !('recommendation' in data) && !data.query.preference;
   if (ai) {
     if (ai.kind === 'outfit') {
       line(content, '出门穿什么', ai.advice.departure);
@@ -124,6 +145,7 @@ function renderRecommendation(data) {
     line(content, '生成方式', ai.method === 'rule' ? '程序规则' : `AI · ${ai.model}`);
   } else if (data.snapshot) {
     if (data.outfit) {
+      $('ai-title').textContent = '历史穿搭建议';
       line(content, '历史建议来源', '规则穿搭');
       for (const leg of data.outfit) line(content, leg.label + ' ' + leg.time.slice(11), leg.notes.join('。'));
     } else if (trip || 'recommendation' in data) {
@@ -157,6 +179,70 @@ async function requestRecommendation(data, view, visible, timingLabel) {
     $('retry-ai').onclick = () => requestRecommendation(data, view, visible, timingLabel);
   }
 }
+function renderWeatherAlerts(data) {
+  const panel = $('weather-alerts'), status = $('weather-alert-status');
+  const list = $('weather-alert-list'), credits = $('weather-alert-attribution');
+  const info = data.weather_alerts;
+  list.replaceChildren();
+  credits.replaceChildren();
+  panel.hidden = false;
+  const labels = {
+    active: '数据源返回了该点位的预警，请查看公告详情。',
+    empty: '查询成功，该点位未返回有效预警。这不代表全市、路线或未来时段无预警。',
+    unconfigured: '未配置预警数据源，当前状态未核实。',
+    configuration_error: '预警数据源配置不完整或格式错误，当前状态未核实。',
+    unavailable: '预警查询未成功，当前状态未核实。',
+  };
+  const seen = info?.checked_at ? '查询时间：' + new Date(info.checked_at).toLocaleString(
+    'zh-CN', {timeZone: data.city.timezone}) : '';
+  status.textContent = [data.snapshot ? '历史快照，不代表当前状态' : '', seen,
+    info ? (labels[info.status] || '预警状态未核实。') : '该记录未保存天气预警。'
+  ].filter(Boolean).join(' · ');
+  const colorLabel = {blue:'蓝色', yellow:'黄色', orange:'橙色', red:'红色'};
+  const severityLabel = {minor:'轻微', moderate:'中等', severe:'严重', extreme:'极端'};
+  const add = (parent, tag, value) => {
+    if (!value) return;
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+  };
+  const displayTime = (value) => value.replace('T', ' ');
+  for (const alert of info?.alerts || []) {
+    const item = document.createElement('li');
+    add(item, 'h4', alert.headline);
+    add(item, 'p', [alert.sender || '发布机构未标注', colorLabel[alert.color] || severityLabel[alert.severity],
+      alert.message_type === 'update' ? '更新' : '', alert.issued_at ? '发布 ' + displayTime(alert.issued_at) : '',
+      alert.effective_at ? '生效 ' + displayTime(alert.effective_at) : '',
+      alert.expires_at ? '失效 ' + displayTime(alert.expires_at) : '结束时间未标注'
+    ].filter(Boolean).join(' · '));
+    add(item, 'p', alert.description);
+    add(item, 'p', alert.instruction ? '防御指南：' + alert.instruction : '');
+    list.append(item);
+  }
+  if (info?.status === 'active' || info?.status === 'empty') {
+    const source = document.createElement('a');
+    source.href = 'https://dev.qweather.com/docs/api/warning/weather-alert/';
+    source.textContent = '数据来源：和风天气转发的官方预警';
+    source.target = '_blank';
+    source.rel = 'noopener';
+    credits.append(source);
+    for (const value of info.attributions || []) {
+      try {
+        const url = new URL(value);
+        if (url.protocol !== 'https:') continue;
+        const link = document.createElement('a');
+        link.href = url.href;
+        link.textContent = '来源说明';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        credits.append(' · ', link);
+      } catch {
+        credits.append(' · ', value);
+      }
+    }
+  }
+}
+
 function render(data){
   $('results').hidden=false;
   const trip = data.query.departure_hour != null;
@@ -167,10 +253,20 @@ function render(data){
     '获取时间 ' + new Date(data.fetched_at).toLocaleString('zh-CN', {timeZone: data.city.timezone}),
     '数据来源 Open-Meteo'].filter(Boolean).join(' · ');
   $('result-title').textContent = trip ? '出行结论' : '逐小时预报';
+  renderWeatherAlerts(data);
   $('trip-basis').hidden = !trip;
   $('forecast-table').hidden = trip;
   $('summary').hidden = trip;
   if (trip) renderTrip(data);
+  const rules = $('rules');
+  rules.replaceChildren();
+  rules.hidden = !data.rule_outfit;
+  for (const leg of data.rule_outfit || []) line(rules, '规则穿搭 · ' + leg.label, leg.notes.join('。'));
+  if (data.activity_window?.contributions) {
+    rules.hidden = false;
+    line(rules, '平均扣分项（越低越优）', Object.entries(data.activity_window.contributions).map(([k,v])=> k+' '+v).join(' · '));
+  }
+  $('consult').href='/lab?query='+data.query_id+'#ask';
   for(const kind of ['csv','json'])$('export-'+kind).href=`/api/history/${data.query_id}/export.${kind}`; const best=data.best_hour;$('best-hour').textContent=best?`相对优选小时：${best.time.slice(11,16)} · ${best.level}（${best.method}）`:'当前时段没有完整指标，请选择其他时段。';
   const windowResult = data.activity_window;
   if (windowResult) {
@@ -209,8 +305,10 @@ function draw(rows){const canvas=$('chart'),ctx=canvas.getContext('2d');const w=
 async function loadHistory(){
   try {const response=await fetch('/api/history');if(!response.ok)throw Error('无法加载历史记录');
     const data=await response.json();const select=$('history');const selected=select.value;select.replaceChildren();
+    const alertLabels = {active:'有预警', empty:'无有效预警', unavailable:'预警未核实',
+      unconfigured:'未配置预警', configuration_error:'预警配置异常'};
     for(const item of data.items){const option=document.createElement('option');option.value=item.id;
-      option.textContent=`${item.city} · ${item.query.date} ${item.query.period} · ${item.query.activity} ${item.query.departure_hour == null ? (item.query.duration_hours || 1) + ' 小时' : item.query.departure_hour + '时出门' + (item.query.return_hour == null ? '' : ' / ' + item.query.return_hour + '时返程')} · 采集于 ${new Date(item.fetched_at).toLocaleString('zh-CN')}`;select.append(option);}
+      option.textContent=`${item.city} · ${item.query.date} ${item.query.period} · ${item.query.activity} ${item.query.departure_hour == null ? (item.query.duration_hours || 1) + ' 小时' : item.query.departure_hour + '时出门' + (item.query.return_hour == null ? '' : ' / ' + item.query.return_hour + '时返程')} · 采集于 ${new Date(item.fetched_at).toLocaleString('zh-CN')}`;option.textContent += ` · ${alertLabels[item.alert_status] || '未保存预警'} · #${item.id}`;select.append(option);}
     if (data.items.some(item => String(item.id) === selected)) select.value = selected;
     $('replay').disabled=!data.items.length;
     $('history-status').textContent = data.items.length ? '' : '暂无查询记录。';

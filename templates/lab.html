@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>采集与分析 · 出行助手</title><link rel="stylesheet" href="/static/style.css">
+<style>
+#lab .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#lab select{width:auto}#lab .toolbar input{width:auto;flex:1;min-width:190px}
+#lab h2{font-size:21px;margin-bottom:14px}#lab h3{font-size:16px}
+#lab .metric{background:#ebf6f4;padding:16px;border-radius:14px}
+#lab b{display:block;font-size:26px;color:#12656b;margin-top:8px}
+#lab .scroll{overflow:auto;max-height:320px}#lab table{width:100%;min-width:510px}
+#lab td,#lab th{text-align:left;white-space:normal;padding:10px}
+#lab svg{display:block;width:100%;max-height:310px}#lab a{color:#116970}
+#lab small{line-height:1.7}#reply,#context{white-space:pre-line;line-height:1.8}
+#lab summary{cursor:pointer;font-weight:600;margin:12px 0}
+#lab article{border-top:1px solid #ddebea;padding:12px 0;line-height:1.7}
+#lab .grid{grid-template-columns:repeat(4,1fr)}
+@media(max-width:660px){ #lab .grid{grid-template-columns:repeat(2,1fr)}#lab .panel{padding:15px}#lab svg{min-width:650px}}
+</style></head><body><main id="lab">
+<header><a href="/">← 返回出行规划</a><h1>采集与分析</h1>
+<div class="toolbar"><select aria-label="城市" id="city">{% for c in cities %}<option>{{c}}</option>{% endfor %}</select>
+<select id="dataset" aria-label="数据集"><option value="0">本机采集库</option><option value="1">上海离线样本</option></select>
+<button id="reload">刷新</button><a href="#ask">知识问答 ↓</a></div></header>
+<section class="panel"><h2 id="headline">逐小时预报</h2><small id="note" role="status"></small>
+<div class="grid" id="metrics"></div><div class="toolbar"><select aria-label="指标" id="field"><option value="temp">气温 °C</option><option value="feels">体感 °C</option><option value="rain">降水概率 %</option><option value="wind">风速 km/h</option><option value="pm">PM2.5 µg/m³</option><option value="aqi">European AQI</option></select><small>北京时间 · Open-Meteo 同一批次的预报，断点代表缺测</small></div>
+<div class="scroll" id="chart"></div><div id="days" class="scroll"></div>
+<details><summary>逐小时明细</summary><div class="scroll" id="hours"></div></details>
+<details><summary>相邻批次的预报修订</summary><small>按相同的预报目标时刻比较，差值为新值减旧值。反映预报变化，不代表预测误差。</small><div id="changes" class="scroll"></div></details>
+<details><summary>最近 168 个有数据的批次</summary><div id="history" class="scroll"></div></details>
+</section>
+<section class="panel"><h2>上海气象报道</h2><small>上海市政府「上海要闻」 · 按报道日期归档，仅用于回顾。实时预警请在首页核对。</small><div id="news"></div></section>
+<section class="panel"><h2>全站采集日志</h2><div class="scroll" id="logs"></div></section>
+<section class="panel" id="ask"><h2>气象与穿搭问答</h2><p id="scope"></p>
+<form class="toolbar" id="qa"><select id="method" aria-label="问答模式"><option value="kb">知识库{% if not model %} · 本地检索{% endif %}</option><option value="agent" {% if not model %}disabled{% endif %}>Agent 联网采集</option></select>
+<input id="question" aria-label="问题" placeholder="早晚温差大，骑车怎么穿？" maxlength="240" required minlength="2"><button class="primary" id="send">提问</button></form>
+<p><small>试试「雨天骑行怎么带雨具」「跑步时空气质量怎样评分」。{% if model %}提问会将问题及相关资料发给配置的模型。{% else %}配置模型后可生成答案并启用 Agent。{% endif %}</small></p>
+<strong id="mode" role="status"></strong><p id="context"></p><p id="reply"></p><div id="refs"></div></section>
+</main><script src="/static/lab.js"></script></body></html>

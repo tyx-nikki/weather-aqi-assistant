@@ -4,7 +4,7 @@ import sqlite3
 import csv
 import io
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from time import perf_counter
 from zoneinfo import ZoneInfo
@@ -13,7 +13,8 @@ from flask import Flask, Response, jsonify, render_template, request
 
 from api_client import AIR_FIELDS, WEATHER_FIELDS, DataError, fetch_forecasts, find_cities
 from config import CACHE_SECONDS, DATABASE
-from outfit import trip_hours
+from weather_alerts import current_alerts
+from outfit import trip_hours, outfit_advice
 from core import best_hour, evaluate, merge_forecasts, ranked_activity_windows, select_hours
 from parser import ModelServiceError, ModelTimeout, auto_parse, model_available, model_parse, rule_parse, trip_parse, validate
 from recommendations import generate_recommendation, rule_window_preference, trip_evidence
@@ -111,6 +112,39 @@ def usable_forecast_pair(weather, air, city):
     return merged
 
 
+def requested_rows(merged, value, city, stops):
+    if stops:
+        by_time = {row["time"]: row for row in merged}
+        stamps = [f"{value['date']}T{hour:02}:00" for hour in stops.values()]
+        return [by_time.get(stamp, {"time": stamp, "complete": False}) for stamp in stamps]
+    return select_hours(merged, value["date"], value["period"], city["timezone"])
+
+
+def has_overlap(rows):
+    return any(any(row.get(field) is not None for field in WEATHER_FIELDS)
+               and any(row.get(field) is not None for field in AIR_FIELDS) for row in rows)
+
+
+def coverage_gap(rows, stops, duration, earliest, require_apparent=False):
+    if stops:
+        missing = []
+        for leg, row in zip(stops, rows):
+            fields = [label for key, label in (("temperature_2m", "气温"), ("wind_speed_10m", "风速"),
+                      ("precipitation_probability", "降水概率"), ("pm2_5", "PM2.5"),
+                      ("european_aqi", "European AQI")) if row.get(key) is None]
+            if require_apparent and row.get("apparent_temperature") is None:
+                fields.append("体感温度")
+            if fields:
+                name = "去程" if leg == "departure_hour" else "返程"
+                missing.append(f"{name} {row['time'][11:]} 缺少{'、'.join(fields)}")
+        return "，".join(missing)
+    complete = {datetime.fromisoformat(row["time"]) for row in rows if row["complete"]}
+    if any(start >= earliest and all(start + timedelta(hours=i) in complete for i in range(1, duration))
+           for start in complete):
+        return ""
+    return f"所选时段缺少可出发且指标完整的连续 {duration} 小时预报"
+
+
 @app.post("/api/forecast")
 def forecast():
     started = perf_counter()
@@ -149,14 +183,22 @@ def forecast():
         with db() as connection:
             cached = connection.execute("SELECT fetched_at,weather_json,air_json FROM forecast_cache WHERE cache_key=?", (cache_key,)).fetchone()
         now = datetime.now(ZoneInfo("UTC"))
+        earliest = now.astimezone(ZoneInfo(city["timezone"])).replace(tzinfo=None)
         fallback_reason = None
+        cached_complete = False
+        require_apparent = False
         if cached:
             try:
                 cached_pair = json.loads(cached[1]), json.loads(cached[2])
                 cached_rows = usable_forecast_pair(*cached_pair, city)
+                old = requested_rows(cached_rows, value, city, stops)
+                require_apparent = bool(stops and all(row.get("apparent_temperature") is not None for row in old))
+                cached_complete = not coverage_gap(old, stops, duration, earliest, require_apparent)
+                if not has_overlap(old):
+                    cached = None
             except (DataError, ValueError):
                 cached = None
-        fresh = bool(cached and 0 <= (now-datetime.fromisoformat(cached[0])).total_seconds() < CACHE_SECONDS)
+        fresh = bool(cached and cached_complete and 0 <= (now-datetime.fromisoformat(cached[0])).total_seconds() < CACHE_SECONDS)
         source_mode = "cache" if fresh and not payload.get("refresh") else "live"
         if source_mode == "cache":
             fetched_at, (weather, air), merged = cached[0], cached_pair, cached_rows
@@ -165,21 +207,24 @@ def forecast():
                 weather, air = fetch_forecasts(city)
                 merged = usable_forecast_pair(weather, air, city)
                 fetched_at = datetime.now(ZoneInfo("UTC")).isoformat()
-                with db() as connection:
-                    connection.execute("INSERT OR REPLACE INTO forecast_cache VALUES (?,?,?,?)", (cache_key,fetched_at,json.dumps(weather,ensure_ascii=False),json.dumps(air,ensure_ascii=False)))
+                new = requested_rows(merged, value, city, stops)
+                overlap = has_overlap(new)
+                if not overlap and cached_complete:
+                    raise DataError("所选时段内天气与空气质量没有共同可用的整点")
+                if cached_complete:
+                    gap = coverage_gap(new, stops, duration, earliest, require_apparent)
+                    if gap:
+                        raise DataError(f"最新预报覆盖不足：{gap}")
+                if overlap:
+                    with db() as connection:
+                        connection.execute("INSERT OR REPLACE INTO forecast_cache VALUES (?,?,?,?)", (cache_key,fetched_at,json.dumps(weather,ensure_ascii=False),json.dumps(air,ensure_ascii=False)))
             except DataError as exc:
                 if not cached:
                     raise
                 fetched_at, (weather, air), merged = cached[0], cached_pair, cached_rows
                 fallback_reason = str(exc)
                 source_mode = "stale"
-        selected = select_hours(merged, value["date"], value["period"], city["timezone"])
-        if stops:
-            by_time = {row["time"]: row for row in merged}
-            selected = []
-            for hour in stops.values():
-                stamp = f"{value['date']}T{hour:02}:00"
-                selected.append(by_time.get(stamp, {"time": stamp, "complete": False}))
+        selected = requested_rows(merged, value, city, stops)
         if not selected:
             return jsonify(error="该时段没有可用预测数据"), 404
         for row in selected:
@@ -187,7 +232,7 @@ def forecast():
         earliest = datetime.now(ZoneInfo(city["timezone"])).replace(tzinfo=None)
         window, candidates = (None, []) if stops else ranked_activity_windows(selected, duration, earliest)
         result = dict(activity_window=window, city=city, fetched_at=fetched_at, rows=selected, query=value,
-            snapshot=False, source_mode=source_mode, fallback_reason=fallback_reason, best_hour=None if stops else best_hour(selected),
+            snapshot=False, source_mode=source_mode, fallback_reason=fallback_reason, best_hour=None if stops else best_hour([r for r in selected if datetime.fromisoformat(r["time"]) >= earliest and r["advice"]["level"] != "暂不推荐"]),
             units={"temperature_2m": "°C", "apparent_temperature": "°C", "precipitation_probability": "%",
                    "wind_speed_10m": "km/h", "pm2_5": "µg/m³", "european_aqi": "European AQI"},
             sources={"weather": "Open-Meteo Weather Forecast API", "air": "Open-Meteo Air Quality API"})
@@ -195,9 +240,11 @@ def forecast():
             result["activity_candidates"] = candidates
         if stops:
             result["trip_evidence"] = trip_evidence(result)
+            result["rule_outfit"] = outfit_advice(selected, value["activity"])
         result["recommendation_available"] = model_available()
         if stops or (value.get("preference") and len(candidates) > 1):
             result["recommendation"] = None if stops else rule_window_preference(value["preference"], candidates)
+        result["weather_alerts"] = current_alerts(city)
         result["forecast_server_ms"] = round((perf_counter() - started) * 1000)
         with db() as connection:
             cursor = connection.execute("INSERT INTO queries (fetched_at,city,latitude,longitude,timezone,weather_json,air_json,merged_json,response_json) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -241,6 +288,14 @@ def recommend(query_id):
     return jsonify(generated)
 
 
+def alert_version(info):
+    if not info:
+        return None
+    notices = tuple(sorted(json.dumps(alert, sort_keys=True, ensure_ascii=False)
+                           for alert in info.get("alerts", [])))
+    return info.get("status"), notices
+
+
 @app.get("/api/history")
 def history():
     with db() as connection:
@@ -252,11 +307,12 @@ def history():
         city_key = result.get("city", {}).get("id", row[1])
         key = (city_key, row[2], query.get("date"), query.get("period"), query.get("activity"),
                query.get("duration_hours", 1), query.get("departure_hour"), query.get("return_hour"),
-               query.get("preference"), bool(result.get("recommendation")))
+               query.get("preference"), bool(result.get("recommendation")), alert_version(result.get("weather_alerts")))
         if key in seen:
             continue
         seen.add(key)
-        items.append({"id": row[0], "city": row[1], "fetched_at": row[2], "query": query})
+        items.append({"id": row[0], "city": row[1], "fetched_at": row[2], "query": query,
+                      "alert_status": (result.get("weather_alerts") or {}).get("status")})
         if len(items) == 10:
             break
     return jsonify(items=items)
@@ -307,6 +363,76 @@ def health():
     with db() as connection:
         total = connection.execute("SELECT COUNT(*) FROM queries").fetchone()[0]
     return jsonify(status="ok", model_available=model_available(), stored_queries=total, cache_seconds=CACHE_SECONDS)
+
+
+@app.get("/lab")
+def lab():
+    from pipeline import CITIES
+    return render_template("lab.html", cities=CITIES, model=model_available())
+
+
+@app.get("/api/monitor")
+def monitor():
+    from pipeline import CITIES, schema, dashboard, demo
+    city = request.args.get("city", "上海")
+    if city not in CITIES:
+        return jsonify(error="未安排该城市的采集任务"), 400
+    if request.args.get("demo") == "1":
+        connection = sqlite3.connect(":memory:")
+        try:
+            demo(connection)
+            return jsonify(dashboard(connection, "上海"))
+        finally:
+            connection.close()
+    with db() as connection:
+        schema(connection)
+        return jsonify(dashboard(connection, city))
+
+
+@app.post("/api/ask")
+def ask():
+    from knowledge import answer
+    from pipeline import schema
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("question"), str):
+        return jsonify(error="请输入问题"), 400
+    q = payload["question"].strip()
+    if not 2 <= len(q) <= 240:
+        return jsonify(error="问题长度应为 2～240 字"), 400
+    if payload.get("agent") is True:
+        from collection_agent import collect
+        if not model_available():
+            return jsonify(error="智能采集需要先配置模型"), 503
+
+        def confirmed(options):
+            exact = [c for c in options if c["name"] in q and c["country"] == "中国"]
+            if len(exact) != 1:
+                raise ValueError("地点不唯一，请在首页确认具体城市后结合快照提问")
+            return exact[0]["id"]
+
+        report = collect(q, choose=confirmed)
+        steps = [dict(source=s["tool"], text=str(s.get("location", {}).get("name", ""))+
+                      f' · {s.get("elapsed_ms", 0)} ms · {len(s.get("rows", []))} 条预报', url="")
+                 for s in report["trace"]]
+        return jsonify(answer=report["answer"], mode="Agent · "+report["status"], sources=steps)
+    key = payload.get("query_id")
+    snapshot = None
+    if key is not None:
+        if type(key) is not int or not 0 < key < 2**63:
+            return jsonify(error="快照编号无效"), 400
+        snapshot = load_snapshot(key)
+        if not snapshot:
+            return jsonify(error="找不到这份快照"), 404
+    extra = []
+    if ("上海" in q or (snapshot and snapshot["city"]["name"] == "上海")) and any(
+            word in q for word in ("报道", "历史", "要闻")):
+        with db() as connection:
+            schema(connection)
+            for url, title, day, body in connection.execute(
+                    "SELECT url,title,published,body FROM news ORDER BY published DESC LIMIT 20"):
+                for paragraph in body.splitlines()[:12]:
+                    extra.append((title, f"上海历史报道（{day}） "+paragraph[:240], title, url))
+    return jsonify(answer(q, snapshot, extra))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,98 @@ class AppFlowTests(unittest.TestCase):
   export=self.c.get(f"/api/history/{a['query_id']}/export.csv");self.assertEqual(export.status_code,200);self.assertTrue(export.data.startswith(b'\xef\xbb\xbf'));self.assertIn('上海',export.data.decode('utf-8-sig'))
   exported=self.c.get(f"/api/history/{a['query_id']}/export.json").get_json();self.assertEqual(exported['rows'],a['rows'])
   replay=self.c.get(f"/api/history/{a['query_id']}").get_json();self.assertEqual(replay['source_mode'],'snapshot');self.assertEqual(replay['fetched_at'],a['fetched_at'])
+ def test_weather_alerts_are_for_display_only_and_saved_with_history(self):
+  active = dict(status='active', alerts=[dict(headline='测试大风预警')], checked_at='2026-12-05T00:00:00Z')
+  unavailable = dict(status='unavailable', alerts=[], checked_at='2026-12-05T00:01:00Z')
+  with (patch.object(server,'find_cities',return_value=[CITY]),
+        patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)) as fetch,
+        patch.object(server,'current_alerts',side_effect=[active,unavailable]) as alerts):
+   selection = self.c.post('/api/forecast',json={**self.query,'selected_city':None})
+   self.assertEqual(selection.status_code,409)
+   alerts.assert_not_called()
+   first, second = self.query_post(self.query), self.query_post(self.query)
+   self.assertEqual(alerts.call_count,2)
+   alerts.assert_called_with(CITY)
+   fetch.assert_called_once()
+   self.assertEqual(first['weather_alerts'],active)
+   self.assertEqual(second['weather_alerts'],unavailable)
+   for key in ('rows','best_hour','activity_window','recommendation','activity_candidates'):
+    self.assertEqual(first.get(key),second.get(key))
+   route = f'/api/history/{first["query_id"]}'
+   self.assertEqual(self.c.get(route).json['weather_alerts'],active)
+   self.assertEqual(self.c.get(route+'/export.json').json['weather_alerts'],active)
+   self.assertNotIn('测试大风预警',self.c.get(route+'/export.csv').data.decode('utf-8-sig'))
+   self.assertEqual(alerts.call_count,2)
+  self.assertIn('官方天气预警', self.c.get('/').data.decode('utf-8'))
+
+ def test_alert_protocol_interruption_preserves_forecast_and_replay(self):
+  from http.client import IncompleteRead
+  import weather_alerts
+  with (patch.object(server, "find_cities", return_value=[CITY]),
+        patch.object(server, "fetch_forecasts", return_value=(self.w, self.a)),
+        patch.object(weather_alerts, "QWEATHER_API_HOST", "test.qweatherapi.com"),
+        patch.object(weather_alerts, "QWEATHER_API_KEY", "fixture"),
+        patch.object(weather_alerts, "build_opener") as opener):
+   with patch.object(server, "current_alerts", return_value=dict(status="empty", alerts=[])):
+    baseline = self.query_post(self.query)
+   stream = opener.return_value.open.return_value.__enter__.return_value
+   stream.read.side_effect = IncompleteRead(b"partial payload")
+   result = self.query_post(self.query)
+   stream.read.assert_called_once()
+   self.assertEqual(result["weather_alerts"]["status"], "unavailable")
+   for key in ("rows", "best_hour", "activity_window"):
+    self.assertEqual(result[key], baseline[key])
+   route = f'/api/history/{result["query_id"]}'
+   for url in (route, route+"/export.json"):
+    self.assertEqual(self.c.get(url).json["weather_alerts"], result["weather_alerts"])
+
+ def test_history_keeps_changed_alerts_and_merges_rechecks(self):
+  active = dict(status="active", alerts=[dict(id="A", description="大风")])
+  updated = dict(status="active", alerts=[dict(id="A", description="大风增强")])
+  empty = dict(status="empty", alerts=[])
+  versions = [dict(item, checked_at=f"2026-12-06T08:0{i}:00Z")
+              for i, item in enumerate([active, updated, empty, empty])]
+  with (patch.object(server, "find_cities", return_value=[CITY]),
+        patch.object(server, "fetch_forecasts", return_value=(self.w, self.a)) as fetch,
+        patch.object(server, "current_alerts", side_effect=versions)):
+   ids = [self.query_post(self.query)["query_id"] for _ in versions]
+   fetch.assert_called_once()
+  items = self.c.get("/api/history").json["items"]
+  self.assertEqual([i["id"] for i in items], [ids[3], ids[1], ids[0]])
+  for index in (0, 1, 3):
+   self.assertEqual(self.c.get(f"/api/history/{ids[index]}").json["weather_alerts"], versions[index])
+
+ def test_complete_cache_survives_partial_trip_and_activity_refresh(self):
+  with patch.object(server, "find_cities", return_value=[CITY]):
+   for params, reason in [(dict(departure_hour=12, return_hour=13), "返程 13:00"),
+                          (dict(duration_hours=2), "连续 2 小时")]:
+    query = dict(self.query, **params)
+    with patch.object(server, "fetch_forecasts", return_value=(self.w,self.a)):
+     baseline = self.query_post(dict(query, refresh=True))
+    # 13:00 lacks air values. A separate complete 14:00 cannot bridge that gap.
+    air = dict(hourly=dict(time=[self.day+"T12:00", self.day+"T14:00"],
+                           pm2_5=[10,10], european_aqi=[20,20]))
+    weather = dict(hourly={k: v+[self.day+"T14:00" if k=="time" else v[-1]]
+                           for k,v in self.w["hourly"].items()})
+    with patch.object(server, "fetch_forecasts", return_value=(weather,air)):
+     result = self.query_post(dict(query, refresh=True))
+     self.assertEqual(result["source_mode"], "stale")
+     self.assertIn(reason, result["fallback_reason"])
+     self.assertEqual(result["fetched_at"], baseline["fetched_at"])
+     self.assertEqual(self.query_post(query)["rows"], baseline["rows"])
+
+ def test_bad_weather_with_complete_values_replaces_cached_forecast(self):
+  query = dict(self.query, duration_hours=2)
+  with patch.object(server, "find_cities", return_value=[CITY]):
+   with patch.object(server, "fetch_forecasts", return_value=(self.w,self.a)):
+    self.query_post(query)
+   weather = dict(hourly=dict(self.w["hourly"], precipitation_probability=[99,99]))
+   with patch.object(server, "fetch_forecasts", return_value=(weather,self.a)):
+    result = self.query_post(dict(query, refresh=True))
+    self.assertEqual(result["source_mode"], "live")
+    self.assertTrue(all(row["advice"]["level"]=="暂不推荐" for row in result["rows"]))
+    self.assertEqual(self.query_post(query)["rows"], result["rows"])
+
  def test_force_refresh_fetches_again(self):
   with patch.object(server,'find_cities',return_value=[CITY]),patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)) as fetch:
    self.c.post('/api/forecast',json=self.query);r=self.c.post('/api/forecast',json={**self.query,'refresh':True});self.assertEqual(fetch.call_count,2);self.assertEqual(r.get_json()['source_mode'],'live')
@@ -55,7 +147,8 @@ class AppFlowTests(unittest.TestCase):
   with patch.object(server,'find_cities',return_value=[CITY]),patch.object(server,'fetch_forecasts',return_value=(self.w,self.a)) as fetch,patch.object(server,'model_available',return_value=True):
    preview = self.query_post(query)
    self.assertIsNone(preview["recommendation"])
-   self.assertNotIn("outfit", preview)
+   self.assertIn("雨衣", str(preview["rule_outfit"]))
+   self.assertIn("降温 6°C", str(preview["rule_outfit"]))
    self.assertEqual(preview["trip_evidence"]["apparent_temperature_change"], -6)
    self.assertIn("PM2.5 55", preview["trip_evidence"]["legs"][0]["advice"]["reasons"][0])
    route = f'/api/history/{preview["query_id"]}'
@@ -63,6 +156,7 @@ class AppFlowTests(unittest.TestCase):
    with patch("recommendations.request_model_json", side_effect=[parser.ModelTimeout("生成超时，请重试"), (reply, {"model":"fixture"})]) as model:
     self.assertEqual(self.c.post(route + "/recommendation").status_code, 504)
     self.assertIsNone(self.c.get(route).json["recommendation"])
+    self.assertEqual(self.c.get(route).json["rule_outfit"], preview["rule_outfit"])
     generated = self.c.post(route + "/recommendation").json
     self.assertEqual(self.c.post(route + "/recommendation").json, generated)
     self.assertEqual(model.call_count, 2)
@@ -122,6 +216,31 @@ class AppFlowTests(unittest.TestCase):
    self.assertEqual(again["source_mode"], "cache")
    for key in ("rows", "activity_window", "fetched_at"):
     self.assertEqual(again[key], initial[key])
+
+ def test_cache_overlap_is_checked_within_requested_period_or_trip(self):
+  for query in (self.query, dict(self.query, departure_hour=12, return_hour=13)):
+   with self.subTest(query=query), patch.object(server, "find_cities", return_value=[CITY]):
+    with patch.object(server, "fetch_forecasts", return_value=(self.w, self.a)):
+     first = self.query_post(dict(query, refresh=True))
+    # Both sources cover 08:00, outside the two requested hours.
+    weather = {"hourly": dict(self.w["hourly"], time=[self.day+"T08:00", self.day+"T12:00"])}
+    air = {"hourly": dict(self.a["hourly"], time=[self.day+"T08:00", self.day+"T13:00"])}
+    with patch.object(server, "fetch_forecasts", return_value=(weather, air)):
+     fallback = self.query_post(dict(query, refresh=True))
+     self.assertEqual(fallback["source_mode"], "stale")
+     self.assertIn("共同可用", fallback["fallback_reason"])
+     self.assertEqual(fallback["fetched_at"], first["fetched_at"])
+     self.assertEqual(self.query_post(query)["rows"], first["rows"])
+
+ def test_disjoint_sources_without_usable_cache_show_partial_rows(self):
+  air = {"hourly": dict(self.a["hourly"], time=[self.day+"T14:00", self.day+"T15:00"])}
+  with patch.object(server, "find_cities", return_value=[CITY]), patch.object(
+       server, "fetch_forecasts", return_value=(self.w, air)) as fetch:
+   for _ in range(2):
+    preview = self.query_post(self.query)
+    self.assertTrue(all(not row["complete"] for row in preview["rows"]))
+    self.assertIsNone(preview["best_hour"])
+   self.assertEqual(fetch.call_count, 2)
 
  def test_invalid_air_without_cache_or_with_one_missing_hour(self):
   with patch.object(server, "find_cities", return_value=[CITY]):
