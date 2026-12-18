@@ -365,6 +365,11 @@ def health():
     return jsonify(status="ok", model_available=model_available(), stored_queries=total, cache_seconds=CACHE_SECONDS)
 
 
+@app.get("/ask")
+def ask_page():
+    return render_template("lab.html", standalone=True, model=model_available())
+
+
 @app.get("/lab")
 def lab():
     from pipeline import CITIES
@@ -435,7 +440,7 @@ def ask():
             return jsonify(error="找不到这份快照"), 404
     extra = []
     if ("上海" in q or (snapshot and snapshot["city"]["name"] == "上海")) and any(
-            word in q for word in ("报道", "历史", "要闻")):
+            word in q for word in ("报道", "历史", "要闻", "新闻")):
         with db() as connection:
             schema(connection)
             for url, title, day, body in connection.execute(

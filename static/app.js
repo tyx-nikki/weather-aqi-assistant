@@ -266,7 +266,7 @@ function render(data){
     rules.hidden = false;
     line(rules, '平均扣分项（越低越优）', Object.entries(data.activity_window.contributions).map(([k,v])=> k+' '+v).join(' · '));
   }
-  $('consult').href='/lab?query='+data.query_id+'#ask';
+  $('consult').href='/ask?query='+data.query_id;
   for(const kind of ['csv','json'])$('export-'+kind).href=`/api/history/${data.query_id}/export.${kind}`; const best=data.best_hour;$('best-hour').textContent=best?`相对优选小时：${best.time.slice(11,16)} · ${best.level}（${best.method}）`:'当前时段没有完整指标，请选择其他时段。';
   const windowResult = data.activity_window;
   if (windowResult) {

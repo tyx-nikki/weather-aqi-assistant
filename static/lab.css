@@ -11,7 +11,7 @@
 #lab summary{cursor:pointer;font-weight:600;margin:12px 0}
 #lab article{border-top:1px solid #ddebea;padding:12px 0;line-height:1.7}
 #lab .grid{grid-template-columns:repeat(4,1fr)}
-@media(max-width:660px){ #lab .grid{grid-template-columns:repeat(2,1fr)}#lab .panel{padding:15px}#lab svg{min-width:650px}}
+@media(max-width:660px){ #lab .grid{grid-template-columns:repeat(2,1fr)}#lab .panel{padding:15px}#lab #chart{overflow:hidden}}
 
 #lab td:last-child{min-width:0}
 #lab .toolbar select{margin:0;max-width:100%;min-width:0}

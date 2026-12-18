@@ -1,8 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>采集与分析 · 出行助手</title><link rel="stylesheet" href="/static/style.css">
+<title>{{ '气象与穿搭问答' if standalone else '采集与分析' }} · 出行助手</title><link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/lab.css"></head><body><main id="lab">
-<header><a href="/">← 返回出行规划</a><h1>采集与分析</h1><p>查看不同批次的预报、数据缺测与推荐变化。</p>
+{% if standalone %}
+<header><a href="/">← 返回出行规划</a><h1>气象与穿搭问答</h1><nav><a href="/lab">采集与分析</a><a href="/lab?demo=1">上海样本</a></nav></header>
+{% else %}
+<header><a href="/">← 返回出行规划</a><h1>采集与分析</h1><p>对比预报批次、缺测情况与推荐变化。</p>
 <div class="toolbar"><select aria-label="城市" id="city">{% for c in cities %}<option>{{c}}</option>{% endfor %}</select>
 <select id="dataset" aria-label="数据集"><option value="0">本机采集库</option><option value="1">上海离线样本</option></select>
 <select id="batch" aria-label="历史批次"></select><button id="reload">刷新到最新</button><a href="#ask">知识问答 ↓</a></div></header>
@@ -20,9 +23,10 @@
 </section>
 <section class="panel"><h2>上海气象报道</h2><small>上海市政府「上海要闻」 · 按报道日期归档，仅用于回顾。实时预警请在首页核对。</small><div id="news"></div></section>
 <section class="panel"><h2>全站采集日志</h2><div class="scroll" id="logs"></div></section>
-<section class="panel" id="ask"><h2>气象与穿搭问答</h2><p id="scope"></p>
+{% endif %}
+<section class="panel" id="ask"><h2>{{ '你想了解什么？' if standalone else '气象与穿搭问答' }}</h2><p id="scope"></p>
 <form class="toolbar" id="qa"><select id="method" aria-label="问答模式"><option value="kb">知识库{% if not model %} · 本地检索{% endif %}</option><option value="agent" {% if not model %}disabled{% endif %}>Agent 联网采集</option></select>
 <input id="question" aria-label="问题" placeholder="早晚温差大，骑车怎么穿？" maxlength="240" required minlength="2"><button class="primary" id="send">提问</button></form>
-<div id="shortcuts"><button>雨天骑行怎么带雨具？</button><button>早出晚归如何增减衣物？</button><button>跑步时空气质量怎样评分？</button></div><p><small>{% if model %}提问会将问题及相关资料发给配置的模型。{% else %}配置模型后可生成答案并启用 Agent。{% endif %}</small></p>
+<div id="shortcuts"><button>上海最近有降雪报道吗？</button><button>雨天骑行怎么带雨具？</button><button>早出晚归如何增减衣物？</button><button>跑步时空气质量怎样评分？</button></div><p><small>{% if model %}提问会将问题及相关资料发给配置的模型。{% else %}配置模型后可生成答案并启用 Agent。{% endif %}</small></p>
 <strong id="mode" role="status"></strong><p id="context"></p><p id="reply"></p><div id="refs"></div></section>
 </main><script src="/static/lab.js"></script></body></html>

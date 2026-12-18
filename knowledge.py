@@ -126,6 +126,9 @@ def generate(question, snapshot, extra, hits):
         # Archive questions should cite a matching article, not a generic rule.
         words = re.sub("上海|历史|报道|要闻|新闻|有没有|关于|的|哪些|查看|最近|查询", "", question)
         pairs = set(re.findall(r"(?=([一-龥]{2}))", words))
+        for group in ({"降雪","飞雪","下雪","雪花","飘雪"}, {"降雨","下雨","雨水"}, {"降温","降温幅度","气温下降"}):
+            if pairs & group:
+                pairs.update(group)
         articles = [(tag, body, title, url) for tag, body, title, url in extra
                     if not pairs or any(word in tag+body for word in pairs)]
         articles.sort(key=lambda a: sum(word in a[1] for word in pairs), reverse=True)

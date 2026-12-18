@@ -21,7 +21,7 @@ def main():
     threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
         for path,name,width,height in [("/","home",1280,940), ("/lab","lab",1280,1350),
-                                       ("/lab?demo=1","mobile",390,1080),("/lab#ask","ask",1100,760)]:
+                                       ("/lab?demo=1","mobile",390,1080),("/ask","ask",1100,760)]:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 command = [str(browser),"--headless","--disable-gpu","--no-first-run","--disable-background-networking",
                            "--user-data-dir="+tmp,"--virtual-time-budget=5000",f"--window-size={width},{height}",

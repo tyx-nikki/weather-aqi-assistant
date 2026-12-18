@@ -165,6 +165,20 @@ class KnowledgeTests(unittest.TestCase):
             self.assertIn("雨衣", data["context"])
             self.assertEqual(c.get("/api/history/4/export.csv").status_code,200)
 
+    def test_ask_without_monitor(self):
+        client = app.app.test_client()
+        page = client.get("/ask?query=3")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'id="qa"', page.data)
+        self.assertNotIn(b'id="dataset"', page.data)
+        self.assertIn(b'href="/ask"', client.get("/").data)
+
+    def test_archive_terms(self):
+        docs = [("申城飞雪","上海高空看到雪花，近地面为雨。","飞雪",URL)]
+        with patch("knowledge.model_available",return_value=False):
+            self.assertEqual(knowledge.answer("上海最近有降雪报道吗？",None,docs)["sources"][0]["url"],URL)
+            self.assertEqual(knowledge.answer("上海最近有寒潮报道吗？",None,docs)["sources"],[])
+
     def test_routes(self):
         client = app.app.test_client()
         with tempfile.TemporaryDirectory() as tmp, patch.object(app, "DATABASE", str(Path(tmp)/"db.sqlite3")), \
