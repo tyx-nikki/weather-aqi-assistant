@@ -39,10 +39,15 @@ function download(city,id,series){
 function plot(){
   const field=el('field').value, box=el('chart');
   box.replaceChildren();
+  el('readout').textContent='';
   if(!rows.length)return;
   const values=rows.map(r=>r[field]).filter(Number.isFinite);
   if(!values.length){box.textContent='本批次缺少此项指标';return;}
-  const lo=Math.min(...values), hi=Math.max(...values);
+  let lo=Math.min(...values), hi=Math.max(...values);
+  const unit=el('field').selectedOptions[0].text;
+  const summary=unit+'　最低 '+lo+'　最高 '+hi+'　有效 '+values.length+'/'+rows.length+' 小时';
+  el('readout').textContent=summary;
+  if(hi===lo){lo-=1;hi+=1;}
   const ns='http://www.w3.org/2000/svg';
   function svg(parent,name,attrs,text=''){
     const node=document.createElementNS(ns,name);
@@ -65,7 +70,10 @@ function plot(){
     const y=22+176*(hi-r[field])/(hi-lo||1);
     path+=(time-prev===3600000?'L':'M')+x+' '+y+' ';
     prev=time;
-    svg(svg(root,'circle',{cx:x,cy:y,r:2,fill:'#117b80'}),'title',{},r.target+' · '+r[field]);
+    const dot=svg(root,'circle',{cx:x,cy:y,r:2.6,fill:'#117b80'});
+    svg(dot,'title',{},r.target+' · '+r[field]);
+    dot.onpointerenter=dot.onclick=()=>{el('readout').textContent=r.target.replace('T',' ')+'　'+unit+'　'+r[field];};
+    dot.onpointerleave=()=>{el('readout').textContent=summary;};
   });
   svg(root,'path',{d:path,fill:'none',stroke:'#117b80','stroke-width':2,'pointer-events':'none'});
 }
@@ -101,6 +109,12 @@ async function load(event){
       '尚无有效数据。运行 python pipeline.py 采集，或切换到上海离线样本。';
     const cases=data.experiment?.cases||[];
     const results=data.experiment?.summary.comparison;
+    el('distribution').replaceChildren();
+    if(cases.length){
+      for(const [count,color] of [[results.unchanged,'#168578'],[results.shifted,'#4784b2'],[results.blocked,'#cf8051']]){
+        if(count)add(el('distribution'),'span').setAttribute('style','background:'+color+';flex:'+count);
+      }
+    }
     el('comparison').textContent=cases.length?
       '可比较 '+cases.length+' 组 · 时间不变 '+results.unchanged+' 组 · 改选时间 '+results.shifted+' 组 · 新增无合格窗口 '+results.blocked+' 组':'暂无完整的六小时时段。';
     const when=s=>s?s.slice(11)+' 出发':'无合格窗口';
@@ -130,7 +144,7 @@ async function load(event){
     for(const n of data.news)source(el('news'),n.published+' · '+(n.offline?'本地 HTML · ':'')+n.title,n.url,n.events.map(e=>e.kind+e.level+'（'+(e.method||'规则')+' · '+e.action+'） · '+e.quote).join(' / ')||'未提取到带颜色等级的信号');
   }catch(err){
     if(id!==version)return;
-    rows=[];for(const k of ['cases','comparison','batch','coverage','quality','chart','metrics','days','hours','changes','history','news','logs'])el(k).replaceChildren();
+    rows=[];for(const k of ['distribution','readout','cases','comparison','batch','coverage','quality','chart','metrics','days','hours','changes','history','news','logs'])el(k).replaceChildren();
     el('download').disabled=true;
     el('note').textContent='读取失败，请核对数据库和服务状态。';
   }
@@ -142,6 +156,13 @@ function scope(){
     key?'结合首页查询 #'+key+'，与上方统计独立。':'使用知识卡片和本机归档。要结合预报，请从首页查询结果进入。';
 }
 el('method').onchange=scope;
+el('shortcuts').onclick=event=>{
+  if(event.target.tagName==='BUTTON'){
+    el('method').value='kb';scope();
+    el('question').value=event.target.textContent;
+    el('question').focus();
+  }
+};
 el('qa').onsubmit=async event=>{
   event.preventDefault();
   el('send').disabled=true;
@@ -152,10 +173,10 @@ el('qa').onsubmit=async event=>{
       body:JSON.stringify({question:el('question').value,query_id:key,agent:el('method').value==='agent'})});
     const data=await res.json();
     if(!res.ok)throw Error(data.error);
-    el('mode').textContent=data.mode;
+    el('mode').textContent=[data.mode,data.backend].filter(Boolean).join(' · ');
     el('context').textContent=data.context||'';
     el('reply').textContent=data.answer;
-    data.sources.forEach((s,i)=>source(el('refs'),(i+1)+' · '+s.source,s.url,s.text));
+    data.sources.forEach((s,i)=>source(el('refs'),(i+1)+' · '+s.source+(s.cosine!=null?' · 余弦相似度 '+s.cosine.toFixed(3):''),s.url,s.text));
   }catch(e){el('mode').textContent=e.message;}
   finally{el('send').disabled=false;}
 };

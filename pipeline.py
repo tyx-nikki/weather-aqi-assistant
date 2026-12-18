@@ -180,6 +180,7 @@ if __name__ == "__main__":
     cli.add_argument("--retry-failed", action="store_true", help="重试本时段失败或中断的批次，保留原日志")
     cli.add_argument("--watch", action="store_true")
     cli.add_argument("--cities", choices=CITIES, nargs="+", default=list(CITIES))
+    cli.add_argument("--web-only", action="store_true", help="仅处理网页报道，不请求预报接口")
     cli.add_argument("--skip-web", action="store_true")
     cli.add_argument("--extract", action="store_true", help="用已配置模型补充报道中的气象事件证据")
     args = cli.parse_args()
@@ -197,7 +198,7 @@ if __name__ == "__main__":
     while True:
         connection = sqlite3.connect(DATABASE, timeout=15)
         try:
-            run(connection, args.cities, not args.skip_web, args.extract, args.retry_failed)
+            run(connection, [] if args.web_only else args.cities, not args.skip_web, args.extract, args.retry_failed)
         finally:
             connection.close()
         if not args.watch:

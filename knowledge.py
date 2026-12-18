@@ -1,6 +1,8 @@
 """Small, auditable Chinese character TF-IDF index and grounded generation."""
 from collections import Counter
 from math import log, sqrt
+import os
+import logging
 import json
 import re
 
@@ -104,7 +106,22 @@ def snapshot_evidence(snapshot, question):
 
 
 def answer(question, snapshot, extra=()):
+    backend = "报道归档" if extra else "TF-IDF"
     hits = [] if extra else retrieve(question)
+    if not extra and os.getenv("WEATHER_SEMANTIC") == "1":
+        try:
+            from semantic import hybrid
+            hits = hybrid(question, CARDS, hits)
+            backend = "BGE + Chroma + TF-IDF"
+        except Exception as exc:
+            logging.warning("语义索引不可用，回退到关键词检索 (%s)",type(exc).__name__)
+            backend = "TF-IDF（语义索引不可用）"
+    result = generate(question, snapshot, extra, hits)
+    result["backend"] = backend
+    return result
+
+
+def generate(question, snapshot, extra, hits):
     if extra:
         # Archive questions should cite a matching article, not a generic rule.
         words = re.sub("上海|历史|报道|要闻|新闻|有没有|关于|的|哪些|查看|最近|查询", "", question)

@@ -1,0 +1,483 @@
+{
+  "model": "BAAI/bge-small-zh-v1.5",
+  "regression": {
+    "positive": 19,
+    "negative": 5,
+    "stats": {
+      "lexical": {
+        "top1": 19,
+        "top3": 19,
+        "rejected": 5
+      },
+      "dense": {
+        "top1": 14,
+        "top3": 15,
+        "rejected": 5
+      },
+      "hybrid": {
+        "top1": 19,
+        "top3": 19,
+        "rejected": 5
+      }
+    },
+    "rows": [
+      {
+        "question": "早晚温差大怎么穿",
+        "expected": 0,
+        "lexical": [
+          0
+        ],
+        "dense": [
+          0,
+          2
+        ],
+        "hybrid": [
+          0
+        ]
+      },
+      {
+        "question": "分层穿衣的好处",
+        "expected": 0,
+        "lexical": [
+          0,
+          2
+        ],
+        "dense": [
+          0
+        ],
+        "hybrid": [
+          0,
+          2
+        ]
+      },
+      {
+        "question": "雨天骑行怎么带雨具",
+        "expected": 1,
+        "lexical": [
+          1,
+          5
+        ],
+        "dense": [
+          1,
+          5
+        ],
+        "hybrid": [
+          1,
+          5
+        ]
+      },
+      {
+        "question": "骑自行车下雨了怎么办",
+        "expected": 1,
+        "lexical": [
+          1,
+          5
+        ],
+        "dense": [
+          1,
+          5
+        ],
+        "hybrid": [
+          1,
+          5
+        ]
+      },
+      {
+        "question": "雨天骑单车能撑伞吗",
+        "expected": 1,
+        "lexical": [
+          1,
+          5
+        ],
+        "dense": [
+          1,
+          5
+        ],
+        "hybrid": [
+          1,
+          5
+        ]
+      },
+      {
+        "question": "晚上回来会冷吗",
+        "expected": 2,
+        "lexical": [
+          2,
+          0
+        ],
+        "dense": [],
+        "hybrid": [
+          2,
+          0
+        ]
+      },
+      {
+        "question": "要穿啥",
+        "expected": 2,
+        "lexical": [
+          2,
+          0
+        ],
+        "dense": [],
+        "hybrid": [
+          2,
+          0
+        ]
+      },
+      {
+        "question": "风大带外套吗",
+        "expected": 2,
+        "lexical": [
+          2,
+          0
+        ],
+        "dense": [
+          2
+        ],
+        "hybrid": [
+          2,
+          0
+        ]
+      },
+      {
+        "question": "跑步看空气质量吗",
+        "expected": 3,
+        "lexical": [
+          3,
+          4
+        ],
+        "dense": [
+          3
+        ],
+        "hybrid": [
+          3,
+          4
+        ]
+      },
+      {
+        "question": "颗粒物影响跑步吗",
+        "expected": 3,
+        "lexical": [
+          3,
+          4
+        ],
+        "dense": [
+          4
+        ],
+        "hybrid": [
+          3,
+          4
+        ]
+      },
+      {
+        "question": "空气指数怎么算",
+        "expected": 3,
+        "lexical": [
+          3
+        ],
+        "dense": [
+          3
+        ],
+        "hybrid": [
+          3
+        ]
+      },
+      {
+        "question": "为什么没有合适的时间",
+        "expected": 4,
+        "lexical": [
+          4
+        ],
+        "dense": [],
+        "hybrid": [
+          4
+        ]
+      },
+      {
+        "question": "为什么这段时间不适合跑步",
+        "expected": 4,
+        "lexical": [
+          4,
+          3
+        ],
+        "dense": [
+          4
+        ],
+        "hybrid": [
+          4,
+          3
+        ]
+      },
+      {
+        "question": "连续运动时段如何选择",
+        "expected": 4,
+        "lexical": [
+          4
+        ],
+        "dense": [
+          4
+        ],
+        "hybrid": [
+          4
+        ]
+      },
+      {
+        "question": "出门需要带伞吗",
+        "expected": 5,
+        "lexical": [
+          5,
+          1
+        ],
+        "dense": [
+          1,
+          5
+        ],
+        "hybrid": [
+          5,
+          1
+        ]
+      },
+      {
+        "question": "多少风速不能骑行",
+        "expected": 5,
+        "lexical": [
+          5,
+          1
+        ],
+        "dense": [
+          5,
+          2
+        ],
+        "hybrid": [
+          5,
+          1
+        ]
+      },
+      {
+        "question": "降水概率多高带雨具",
+        "expected": 5,
+        "lexical": [
+          5,
+          1
+        ],
+        "dense": [
+          5,
+          1
+        ],
+        "hybrid": [
+          5,
+          1
+        ]
+      },
+      {
+        "question": "警报和历史新闻一样吗",
+        "expected": 6,
+        "lexical": [
+          6
+        ],
+        "dense": [
+          6
+        ],
+        "hybrid": [
+          6
+        ]
+      },
+      {
+        "question": "预警未核实是什么意思",
+        "expected": 6,
+        "lexical": [
+          6
+        ],
+        "dense": [
+          6
+        ],
+        "hybrid": [
+          6
+        ]
+      },
+      {
+        "question": "有没有推荐的电影",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "明天我想吃什么",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "量子力学",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "洗衣机怎么修",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "明天能看电影吗",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      }
+    ]
+  },
+  "paraphrases": {
+    "positive": 8,
+    "negative": 4,
+    "stats": {
+      "lexical": {
+        "top1": 2,
+        "top3": 2,
+        "rejected": 4
+      },
+      "dense": {
+        "top1": 7,
+        "top3": 8,
+        "rejected": 4
+      },
+      "hybrid": {
+        "top1": 7,
+        "top3": 8,
+        "rejected": 4
+      }
+    },
+    "rows": [
+      {
+        "question": "早出晚归如何增减衣物",
+        "expected": 0,
+        "lexical": [],
+        "dense": [
+          0
+        ],
+        "hybrid": [
+          0
+        ]
+      },
+      {
+        "question": "两轮车碰上阵雨怎么办",
+        "expected": 1,
+        "lexical": [],
+        "dense": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      },
+      {
+        "question": "户外锻炼能安排多久",
+        "expected": 4,
+        "lexical": [],
+        "dense": [
+          4
+        ],
+        "hybrid": [
+          4
+        ]
+      },
+      {
+        "question": "低温时怎么搭衣服",
+        "expected": 0,
+        "lexical": [],
+        "dense": [
+          0,
+          2
+        ],
+        "hybrid": [
+          0
+        ]
+      },
+      {
+        "question": "天冷出门要多带一层吗",
+        "expected": 2,
+        "lexical": [],
+        "dense": [
+          0,
+          2
+        ],
+        "hybrid": [
+          0,
+          2
+        ]
+      },
+      {
+        "question": "防雨装备怎么选",
+        "expected": 1,
+        "lexical": [],
+        "dense": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      },
+      {
+        "question": "慢跑时要避开污染严重的时间吗",
+        "expected": 3,
+        "lexical": [
+          3
+        ],
+        "dense": [
+          3,
+          4
+        ],
+        "hybrid": [
+          3,
+          4
+        ]
+      },
+      {
+        "question": "为什么时间不够没法运动",
+        "expected": 4,
+        "lexical": [
+          4
+        ],
+        "dense": [
+          4
+        ],
+        "hybrid": [
+          4
+        ]
+      },
+      {
+        "question": "今天的电影",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "想买电脑",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "如何换轮胎",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      },
+      {
+        "question": "周末吃什么",
+        "expected": null,
+        "lexical": [],
+        "dense": [],
+        "hybrid": []
+      }
+    ]
+  }
+}

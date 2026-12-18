@@ -1,0 +1,4 @@
+-r requirements.txt
+fastembed==0.9.1
+chromadb==1.5.9
+python-dotenv>=1,<2

@@ -17,6 +17,35 @@ CASES = [
 ]
 
 
+PARAPHRASES = [
+    ("早出晚归如何增减衣物",0), ("两轮车碰上阵雨怎么办",1), ("户外锻炼能安排多久",4),
+    ("低温时怎么搭衣服",0), ("天冷出门要多带一层吗",2), ("防雨装备怎么选",1),
+    ("慢跑时要避开污染严重的时间吗",3), ("为什么时间不够没法运动",4),
+    ("今天的电影",None), ("想买电脑",None), ("如何换轮胎",None), ("周末吃什么",None)
+]
+
+
+def semantic_report():
+    from semantic import hybrid, dense, MODEL
+    labels = {item[1]:i for i,item in enumerate(CARDS)}
+    result = {"model":MODEL}
+    for group, cases in (("regression",CASES),("paraphrases",PARAPHRASES)):
+        rows = []
+        for question, expected in cases:
+            sparse = retrieve(question)
+            hits = hybrid(question,CARDS,sparse)
+            scores = dense(question,CARDS)
+            rows.append(dict(question=question, expected=expected, lexical=[labels[h["text"]] for h in sparse],
+                             dense=[i for i,v in scores if v>=.53], hybrid=[labels[h["text"]] for h in hits]))
+        positive = [r for r in rows if r["expected"] is not None]
+        negative = [r for r in rows if r["expected"] is None]
+        stats = {mode:dict(top1=sum(r["expected"] in r[mode][:1] for r in positive),
+                           top3=sum(r["expected"] in r[mode][:3] for r in positive),
+                           rejected=sum(not r[mode] for r in negative)) for mode in ("lexical","dense","hybrid")}
+        result[group] = dict(positive=len(positive),negative=len(negative),stats=stats,rows=rows)
+    return result
+
+
 def report():
     labels = {item[1]:i for i,item in enumerate(CARDS)}
     result = {}
@@ -35,4 +64,7 @@ def report():
 
 
 if __name__ == "__main__":
-    print(json.dumps(report(), ensure_ascii=False, indent=2))
+    import argparse
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--semantic",action="store_true")
+    print(json.dumps(semantic_report() if cli.parse_args().semantic else report(), ensure_ascii=False, indent=2))

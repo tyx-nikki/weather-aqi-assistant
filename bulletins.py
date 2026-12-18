@@ -3,6 +3,7 @@ from datetime import datetime
 import hashlib
 import re
 import time
+from urllib.error import HTTPError
 from urllib.parse import urljoin
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.robotparser import RobotFileParser
@@ -82,7 +83,14 @@ def saved_article(url, raw):
 
 def crawl():
     robots = RobotFileParser()
-    policy = read(ROOT+"/robots.txt")
+    try:
+        policy = read(ROOT+"/robots.txt")
+    except HTTPError as exc:
+        if exc.code not in (404, 410):
+            raise
+        # RFC 9309 section 2.3.1.3. Never apply this exception to content pages.
+        print(f"robots.txt HTTP {exc.code}，未提供抓取规则，限制访问频率", flush=True)
+        policy = "User-agent: *\\nAllow: /"
     if not re.search(r"(?im)^\s*user-agent\s*:", policy) or "<html" in policy.lower():
         raise ValueError("未取得有效 robots 规则，已跳过")
     robots.parse(policy.splitlines())
@@ -93,7 +101,10 @@ def crawl():
         if not robots.can_fetch(AGENT, url) or delay > 60:
             raise ValueError("站点抓取策略限制，已停止")
         time.sleep(delay)
-        return read(url)
+        try:
+            return read(url)
+        except HTTPError as exc:
+            raise ValueError(f"内容页 HTTP {exc.code} · {url}") from exc
 
     html = page(INDEX)
     if "上海要闻" not in html or not re.search(r"/?\d{8}/[a-z0-9_-]+\.html", html, re.I):

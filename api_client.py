@@ -1,4 +1,5 @@
 import json
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,6 +31,20 @@ def measure_requests(enabled):
     return records
 
 
+def network_hint(exc, host):
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, socket.gaierror):
+        return "域名解析失败，请检查网络和 DNS 设置"
+    if isinstance(reason, TimeoutError):
+        proxy = urllib.request.getproxies().get("https")
+        if proxy and not urllib.request.proxy_bypass(host):
+            return "请求超时，当前使用系统代理。请检查代理服务与端口，或查看历史快照"
+        return "直连数据源超时，请检查网络或查看历史快照"
+    if isinstance(reason, ConnectionRefusedError):
+        return "连接被拒绝，请检查数据源或代理服务是否运行"
+    return "数据接口连接失败或响应异常，请重试或查看历史记录"
+
+
 def get_json(base_url, params):
     url = base_url + "?" + urllib.parse.urlencode(params)
     request = urllib.request.Request(url, headers={"User-Agent": "course-travel-assistant/1.0"})
@@ -55,7 +70,7 @@ def get_json(base_url, params):
             if attempt == 0:
                 time.sleep(.3)
                 continue
-            raise DataError("数据接口连接超时或响应异常，请重试或查看历史记录") from None
+            raise DataError(network_hint(exc,meta["host"])) from None
         finally:
             if _timing_enabled:
                 with _cache_lock:

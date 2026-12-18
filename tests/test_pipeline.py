@@ -35,6 +35,19 @@ class CollectionTests(unittest.TestCase):
                 list(bulletins.crawl())
             read.assert_called_once()
 
+    def test_robots_404_is_distinct_from_outage(self):
+        from urllib.error import HTTPError
+        for code in (403, 404, 410, 429, 503):
+            error = HTTPError(bulletins.ROOT+"/robots.txt",code,"test",{},None)
+            with patch("bulletins.read",side_effect=[error, f'上海要闻<a href="{URL}">寒潮</a>',
+                       "<p>上海中心气象台发布寒潮蓝色预警。</p>"]) as read, patch("bulletins.time.sleep"):
+                if code in (404,410):
+                    self.assertEqual(len(list(bulletins.crawl())),1)
+                else:
+                    with self.assertRaises(HTTPError):
+                        list(bulletins.crawl())
+                    read.assert_called_once()
+
     def test_html_flow(self):
         with patch("bulletins.read", side_effect=["User-agent: *\nAllow: /",
                 f'上海要闻<a href="{URL}">寒潮</a>', "<p>上海中心气象台发布寒潮蓝色预警。</p>"]), patch("bulletins.time.sleep"):
