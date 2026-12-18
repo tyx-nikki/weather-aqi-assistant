@@ -1,4 +1,5 @@
 """Shanghai municipal news: bounded HTML collection, never a live warning feed."""
+from datetime import datetime
 import hashlib
 import re
 import time
@@ -47,7 +48,11 @@ def extract(url, title, html):
     body = "\n".join(dict.fromkeys(p for p in paragraphs if len(p) >= 10))
     if not body or not re.search(TOPIC+"|气温|降温|天气|气象|冷空气|降水", body):
         raise ValueError("正文结构异常，未提取到气象段落")
-    date = ARTICLE.fullmatch(url).group(1)
+    match_url = ARTICLE.fullmatch(url)
+    if not match_url:
+        raise ValueError("链接不属于上海要闻文章")
+    date = match_url[1]
+    datetime.strptime(date, "%Y%m%d")
     events = []
     for sentence in re.split("[。！？\n]", body):
         for match in re.finditer(f"({TOPIC})(红|橙|黄|蓝)色预警", sentence):
@@ -56,6 +61,23 @@ def extract(url, title, html):
                                quote=sentence[:240]))
     return dict(url=url, title=title, published=f"{date[:4]}-{date[4:6]}-{date[6:]}",
                 digest=hashlib.sha256(body.encode()).hexdigest(), body=body, events=events)
+
+
+def saved_article(url, raw):
+    if not raw or len(raw) > 2_000_000:
+        raise ValueError("请选择不超过 2 MB 的非空 HTML 文件")
+    try:
+        html = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        html = raw.decode("gb18030")
+    soup = BeautifulSoup(html, "html.parser")
+    title = soup.select_one("h1, h2") or soup.title
+    if not title or not title.get_text(strip=True):
+        raise ValueError("无法识别报道标题")
+    canonical = soup.select_one('link[rel="canonical"][href]')
+    if canonical and urljoin(url, canonical["href"]) != url:
+        raise ValueError("页面声明的原始地址与输入不一致")
+    return extract(url, title.get_text(strip=True)[:180], html)
 
 
 def crawl():

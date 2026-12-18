@@ -27,6 +27,15 @@ function source(parent,title,url,text){
   if(text)add(card,'div',text);
 }
 let rows=[], version=0;
+function download(city,id,series){
+  const lines=['城市,批次,采集时间UTC,目标时间北京时间,气温°C,体感°C,降水概率%,风速km/h,PM2.5µg/m³,European AQI,五项完整'];
+  for(const r of series)lines.push([city,id,r.fetched,r.target,r.temp,r.feels,r.rain,r.wind,r.pm,r.aqi,r.complete].join(','));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  a.download=city+'-'+series[0].target.slice(0,10)+'-batch-'+id+'.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
 function plot(){
   const field=el('field').value, box=el('chart');
   box.replaceChildren();
@@ -60,20 +69,44 @@ function plot(){
   });
   svg(root,'path',{d:path,fill:'none',stroke:'#117b80','stroke-width':2,'pointer-events':'none'});
 }
-async function load(){
+async function load(event){
+  const batch=event?.target===el('batch')?el('batch').value:'';
+  el('download').disabled=true;
   const id=++version, demo=el('dataset').value==='1';
   el('city').disabled=demo;
+  if(demo) el('city').value='上海';
   const city=demo?'上海':el('city').value;
   el('note').textContent='正在读取…';
   try{
-    const res=await fetch('/api/monitor?city='+encodeURIComponent(city)+'&demo='+Number(demo));
+    const res=await fetch('/api/monitor?city='+encodeURIComponent(city)+'&demo='+Number(demo)+(batch?'&batch='+batch:''));
     const data=await res.json();
     if(id!==version)return;
     if(!res.ok)throw Error(data.error);
     rows=data.series;
-    el('headline').textContent=city+' · '+(demo?'离线历史预报':'最近有数据的预报批次');
+    el('batch').replaceChildren();
+    el('batch').disabled=!data.history.length;
+    if(!data.history.length)add(el('batch'),'option','无可用批次');
+    for(const item of data.history){
+      const option=add(el('batch'),'option',stamp(item.fetched)+' · '+item.good+'/'+item.total);
+      option.value=String(item.id);option.selected=item.id===data.batch;
+    }
+    el('download').disabled=!rows.length;
+    el('download').onclick=()=>download(city,data.batch,rows);
+    const names={temp:'气温',feels:'体感温度',rain:'降水概率',wind:'风速',pm:'PM2.5',aqi:'European AQI'};
+    table('quality',['字段','有效','源缺测','清洗剔除','首次缺测时间'],(data.quality||[]).map(r=>[
+      names[r.field],r.valid,r.absent?'整列未采集':r.missing,r.invalid,r.first?.replace('T',' ')]));
+    el('coverage').textContent=rows.length?'五天预计 120 个整点，双源时间并集 '+rows.length+' 个。完整率以已返回整点为分母，体感温度单独统计。':'';
+    el('headline').textContent=city+' · '+(demo?'离线历史预报':'所选预报批次');
     el('note').textContent=rows.length?'采集于 '+stamp(rows[0].fetched)+' · 完整率按气温、降水、风速、PM2.5、EAQI 五项计算':
       '尚无有效数据。运行 python pipeline.py 采集，或切换到上海离线样本。';
+    const cases=data.experiment?.cases||[];
+    const results=data.experiment?.summary.comparison;
+    el('comparison').textContent=cases.length?
+      '可比较 '+cases.length+' 组 · 时间不变 '+results.unchanged+' 组 · 改选时间 '+results.shifted+' 组 · 新增无合格窗口 '+results.blocked+' 组':'暂无完整的六小时时段。';
+    const when=s=>s?s.slice(11)+' 出发':'无合格窗口';
+    table('cases',['日期','时段','仅天气','天气与空气','变化'],cases.map(c=>[
+      c.date,({6:'上午',12:'下午',18:'晚上'})[c.period],when(c.weather),when(c.fusion),
+      c.weather===c.fusion?'不变':c.fusion?'改选时间':'不再推荐']));
     el('metrics').replaceChildren();
     const good=rows.filter(r=>r.complete).length;
     for(const [k,v] of [['累计批次',data.stats.jobs],['失败批次',data.stats.errors||0],['本批完整小时',good+'/'+rows.length],['本批完整率',rows.length?(100*good/rows.length).toFixed(1)+'%':'—']]){
@@ -94,10 +127,11 @@ async function load(){
     table('logs',['任务','北京时间','状态','说明','耗时 ms'],data.logs.map(r=>[r.city,stamp(r.fetched),r.status,r.note,r.ms]));
     el('news').replaceChildren();
     if(!data.news.length)add(el('news'),'p','尚无归档报道。');
-    for(const n of data.news)source(el('news'),n.published+' · '+n.title,n.url,n.events.map(e=>e.kind+e.level+'（'+(e.method||'规则')+' · '+e.action+'） · '+e.quote).join(' / ')||'未提取到带颜色等级的信号');
+    for(const n of data.news)source(el('news'),n.published+' · '+(n.offline?'本地 HTML · ':'')+n.title,n.url,n.events.map(e=>e.kind+e.level+'（'+(e.method||'规则')+' · '+e.action+'） · '+e.quote).join(' / ')||'未提取到带颜色等级的信号');
   }catch(err){
     if(id!==version)return;
-    rows=[];for(const k of ['chart','metrics','days','hours','changes','history','news','logs'])el(k).replaceChildren();
+    rows=[];for(const k of ['cases','comparison','batch','coverage','quality','chart','metrics','days','hours','changes','history','news','logs'])el(k).replaceChildren();
+    el('download').disabled=true;
     el('note').textContent='读取失败，请核对数据库和服务状态。';
   }
 }
@@ -125,6 +159,6 @@ el('qa').onsubmit=async event=>{
   }catch(e){el('mode').textContent=e.message;}
   finally{el('send').disabled=false;}
 };
-el('reload').onclick=el('city').onchange=el('dataset').onchange=load;
+el('batch').onchange=el('reload').onclick=el('city').onchange=el('dataset').onchange=load;
 el('field').onchange=plot;
 scope();load();

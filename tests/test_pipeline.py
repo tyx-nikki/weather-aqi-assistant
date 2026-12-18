@@ -50,7 +50,7 @@ class CollectionTests(unittest.TestCase):
 
     def test_import_demo_and_revisions(self):
         pipeline.demo(self.db)
-        raw = self.db.execute("SELECT raw FROM batches").fetchone()[0]
+        raw = self.db.execute("SELECT raw FROM batches ORDER BY id DESC LIMIT 1").fetchone()[0]
         w, a, _ = json.loads(raw)
         w["hourly"]["temperature_2m"][0] += 2
         with patch("pipeline.fetch_forecasts", return_value=(w, a)) as fetch:
@@ -60,6 +60,40 @@ class CollectionTests(unittest.TestCase):
         result = pipeline.dashboard(self.db, "上海")
         self.assertEqual(result["revisions"][0]["delta"], 2)
         self.assertEqual(len(result["series"]), 120)
+
+    def test_batch_selection_and_quality(self):
+        pipeline.demo(self.db)
+        data = pipeline.dashboard(self.db, "上海", 1)
+        quality = {r["field"]:r for r in data["quality"]}
+        self.assertEqual(data["stats"]["jobs"], 3)
+        self.assertEqual(quality["pm"]["missing"], 15)
+        self.assertEqual(quality["pm"]["first"], "2026-11-15T09:00")
+        self.assertTrue(quality["feels"]["absent"])
+        self.assertEqual(len(data["experiment"]["cases"]), 12)
+        self.assertEqual(report()["three_batches"]["eligible"], 42)
+        with self.assertRaises(ValueError):
+            pipeline.dashboard(self.db, "杭州", 1)
+
+    def test_retry_failed_only(self):
+        with patch("pipeline.fetch_forecasts", side_effect=TimeoutError) as fetch:
+            pipeline.run(self.db, ["上海"], False)
+            pipeline.run(self.db, ["上海"], False)
+            self.assertEqual(fetch.call_count, 1)
+            pipeline.run(self.db, ["上海"], False, retry_failed=True)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM batches").fetchone()[0], 2)
+
+    def test_saved_document_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"article.html"
+            path.write_text("<title>低温</title><p>上海中心气象台发布低温黄色预警。</p>", encoding="utf8")
+            with self.assertRaises(ValueError):
+                pipeline.import_html(self.db, "https://example.org/", path)
+            self.assertEqual(pipeline.import_html(self.db, URL, path), 1)
+            self.assertEqual(pipeline.import_html(self.db, URL, path), 0)
+            notices = pipeline.dashboard(self.db, "上海")["news"]
+            self.assertEqual(len(notices), 1)
+            self.assertTrue(notices[0]["offline"])
 
     def test_failure_isolated(self):
         with patch("pipeline.fetch_forecasts", side_effect=TimeoutError):
@@ -89,6 +123,17 @@ class KnowledgeTests(unittest.TestCase):
     def test_retrieval(self):
         self.assertIn("深圳交警", knowledge.retrieve("雨天骑行带什么雨具")[0]["source"])
         self.assertEqual(knowledge.retrieve("量子力学"), [])
+
+    def test_grounding_and_out_of_scope(self):
+        record = json.loads(pipeline.DEMO.read_text(encoding="utf8"))["queries"]["4"]
+        with patch("knowledge.model_available",return_value=False):
+            evidence = knowledge.answer("为什么这段时间不适合跑步",record)
+            self.assertIn("PM2.5", evidence["answer"])
+            self.assertIn("12:00", evidence["answer"])
+            self.assertIn(str(record["rows"][0]["pm2_5"]), evidence["answer"])
+            self.assertFalse(knowledge.retrieve("明天我想吃什么"))
+            self.assertEqual(knowledge.answer("上海历史寒潮报道",None,
+                [("高温","上海历史报道 高温","高温","")])["mode"],"未命中")
 
     def test_generation_and_fallback(self):
         for text, ids, ok in [("建议分层穿衣",[1],True),("气温99度",[1],False),("穿衣",[9],False)]:

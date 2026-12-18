@@ -5,7 +5,9 @@ from itertools import groupby
 from statistics import mean, median
 
 from core import evaluate, ranked_activity_windows, merge_forecasts, hour_rank
-from pipeline import DEMO
+from pathlib import Path
+
+DEMO = Path(__file__).parent / "docs/examples/shanghai-demo.json"
 
 
 def compare(rows):
@@ -36,20 +38,37 @@ def compare(rows):
     return results
 
 
-def report():
-    sample = json.loads(DEMO.read_text(encoding="utf8"))
-    cases = compare(merge_forecasts(sample["weather"], sample["air"]))
+def summarize(cases):
     summary = {}
     for prefix in ("legacy_", ""):
         pairs = [(r[prefix+"weather"], r[prefix+"fusion"]) for r in cases]
         summary[prefix+"comparison"] = dict(unchanged=sum(a == b for a, b in pairs),
             shifted=sum(bool(a and b and a != b) for a, b in pairs),
             blocked=sum(bool(a and not b) for a, b in pairs))
+    return summary
+
+
+def batch_experiment(series):
+    fields = {"target":"time","temp":"temperature_2m","feels":"apparent_temperature",
+              "wind":"wind_speed_10m","rain":"precipitation_probability","pm":"pm2_5",
+              "aqi":"european_aqi","complete":"complete"}
+    cases = compare([{dst:r[src] for src,dst in fields.items()} for r in series])
+    return dict(cases=cases, summary=summarize(cases))
+
+
+def report():
+    sample = json.loads(DEMO.read_text(encoding="utf8"))
+    cases = compare(merge_forecasts(sample["weather"], sample["air"]))
+    previous = json.loads(DEMO.with_name("shanghai-november.json").read_text(encoding="utf8"))
+    all_cases = [case for s in previous for case in compare(merge_forecasts(s["weather"], s["air"]))] + cases
+    summary = summarize(cases)
     runs = json.loads(DEMO.with_name("verification.json").read_text(encoding="utf8"))["uncached_collection"]
     for name in ("serial", "parallel"):
         values = [r["elapsed_ms"][name] for r in runs]
         summary[name+"_ms"] = dict(n=len(values), mean=round(mean(values), 1), median=median(values))
-    return dict(source=DEMO.name, query_id=4, summary=summary, cases=cases)
+    return dict(source=DEMO.name, query_id=4, summary=summary, cases=cases,
+                three_batches=dict(eligible=len(all_cases), skipped=45-len(all_cases),
+                                   summary=summarize(all_cases), cases=all_cases))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe pipeline.py --watch
 ~~~
 
-第一条立即执行一轮。第二条立即运行并每小时继续，按 Ctrl+C 停止，关闭终端后不会自动启动。默认上海、杭州、北京、广州、成都；按 UTC 小时为每座城市分配一个批次。[上海要闻](https://www.shanghai.gov.cn/nw4411/index.html) 每 UTC 日最多一轮，每轮最多三篇，robots 读取失败或不允许时停止抓取。可加 --skip-web 跳过网页，或加 --extract 允许把新报道正文片段发送给已配置模型补充提取。每个时段的失败也会记入日志，同一时段重复运行会跳过。未命中气象文章和网络失败分别记录。
+第一条立即执行一轮。第二条立即运行并每小时继续，按 Ctrl+C 停止，关闭终端后不会自动启动。默认上海、杭州、北京、广州、成都；按 UTC 小时为每座城市分配一个批次。[上海要闻](https://www.shanghai.gov.cn/nw4411/index.html) 每 UTC 日最多一轮，每轮最多三篇，robots 读取失败或不允许时停止抓取。可加 --skip-web 跳过网页，或加 --extract 允许把新报道正文片段发送给已配置模型补充提取。每个时段的失败也会记入日志，同一时段重复运行会跳过。修复网络后加 --retry-failed 可重试当前时段已失败或中断的任务，成功记录会跳过，原失败日志保留。
+
+联网受限时，可以将已保存的上海要闻文章 HTML 导入本机库。以下示例中的文件需与 URL 对应。程序只读取本地文件，检查地址格式、页面声明的 canonical（如有）和正文，按正文去重，标注「本地 HTML」。它无法独立验证文件真实性。
+
+~~~powershell
+.\.venv\Scripts\python.exe pipeline.py --import-html https://www.shanghai.gov.cn/nw4411/20250126/b65ff1b3a7a047cebdbf041008b33ac2.html .\article.html
+~~~未命中气象文章和网络失败分别记录。
 
 趋势图展示最近有数据的批次，按目标日期汇总；「相邻批次的预报修订」只比较两次预测共有的目标小时。历史记录中的空值不参与均值。未配置模型时也可以使用规则穿搭、本地知识检索和离线演示。
 
@@ -74,7 +80,7 @@ $env:MODEL_API_KEY = [System.Net.NetworkCredential]::new('', $taskKey).Password
 
 ### 离线回放上海示例
 
-在首页打开「离线演示」可查看[上海样本](docs/examples/shanghai-demo.json)的 120 小时预测，不会写进采集库。若还要演示历史回放，在项目目录运行以下命令替代 app.py，服务关闭后临时数据库自动清理。
+在首页打开「离线演示」可查看[上海样本](docs/examples/shanghai-demo.json)和[11 月样本](docs/examples/shanghai-november.json)。切换批次可查看每批 120 个目标小时，三批数据均不写进采集库。选择 11 月 11 日开始的批次，比较气温和 PM2.5 的缺测情况，展开「查看逐时段对照」可核对空气质量对跑步时间的影响，页面还可以导出本批 CSV。若还要演示历史回放，在项目目录运行以下命令替代 app.py，服务关闭后临时数据库自动清理。
 
 ~~~powershell
 .\.venv\Scripts\python.exe demo.py

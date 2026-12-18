@@ -32,7 +32,23 @@ CARDS = [
 ]
 
 
-def retrieve(question, extra=()):
+ALIASES = {
+    "自行车": "骑行 骑车", "单车": "骑行", "淋雨": "降雨 雨具", "带伞": "降水 雨具",
+    "回来": "返程", "回家": "返程", "会冷": "降温 体感", "穿啥": "穿什么",
+    "没推荐": "窗口 暂不推荐", "合适的时间": "窗口 时段", "不适合": "暂不推荐",
+    "颗粒物": "PM2.5", "空气指数": "AQI", "空气好": "空气质量", "大气污染": "空气质量",
+    "气温": "温度", "缺数据": "缺测", "少数据": "缺测", "警报": "预警",
+}
+
+
+def retrieve(question, extra=(), *, expand=True):
+    if expand:
+        question += " " + " ".join(v for k,v in ALIASES.items() if k in question)
+
+    if expand and not re.search(
+            "穿|搭配|温差|外套|天气|气温|温度|体感|返程|风速|大风|防风|降温|寒潮|雨|降水|伞|"
+            "骑行|骑车|通勤|步行|跑步|运动|时段|窗口|出行|连续|缺测|预警|公告|污染|雾霾|空气|pm2|aqi", question, re.I):
+        return []
     cards = CARDS + list(extra)
     def tokens(s):
         return Counter(w[i:i+n] for w in re.findall(r"[\w.]+", s.lower()) for n in (2, 3)
@@ -47,16 +63,59 @@ def retrieve(question, extra=()):
 
     q = vector(tokens(question))
     hits = []
-    for counts, (_, body, title, url) in zip(corpus, cards):
+    for counts, (tag, body, title, url) in zip(corpus, cards):
         score = sum(q.get(k, 0)*x for k, x in vector(counts).items())
-        if score > 0:
+        matched = (tokens(tag).keys() & q.keys()) - {"什么","怎么","没有","推荐","要带"}
+        if score > 0 and (not expand or matched):
             hits.append(dict(text=body, source=title, url=url, score=round(score, 4)))
     return sorted(hits, key=lambda h: -h["score"])[:3]
 
 
+def snapshot_evidence(snapshot, question):
+    rows = snapshot.get("rows", [])
+    selected = []
+    for pattern, key, label, unit in (
+        ("气温|温度|天气", "temperature_2m", "气温", "°C"),
+        ("体感|温差|穿|冷|热|外套", "apparent_temperature", "体感", "°C"),
+        ("雨|伞|降水", "precipitation_probability", "降水概率", "%"),
+        ("风", "wind_speed_10m", "风速", " km/h"),
+        ("空气|污染|颗粒|PM|AQI", "pm2_5", "PM2.5", " µg/m³"),
+        ("空气|污染|AQI", "european_aqi", "European AQI", ""),
+    ):
+        if not re.search(pattern, question, re.I):
+            continue
+        values = [(r["time"][11:16], r.get(key)) for r in rows if r.get(key) is not None]
+        if not values:
+            selected.append(label+"缺测")
+        elif len(rows) <= 2:
+            selected.append(label+" "+ "、".join(t+" "+str(v)+unit for t,v in values))
+        else:
+            low, high = min(v for _,v in values), max(v for _,v in values)
+            selected.append(f"{label} {low}～{high}{unit}（{len(values)}/{len(rows)} 小时有值）")
+    window = snapshot.get("activity_window") or {}
+    if window.get("message") and re.search("跑步|时段|时间|为什么|原因|推荐|合适", question):
+        blocked = [r for r in rows if r.get("advice",{}).get("level") == "暂不推荐"]
+        if blocked:
+            selected.append(f"共 {len(blocked)} 个整点暂不推荐，例如 "+blocked[0]["time"][11:16]+" "+
+                            "、".join(blocked[0]["advice"]["reasons"]))
+        else:
+            selected.append(window["message"])
+    return "。".join(selected)
+
+
 def answer(question, snapshot, extra=()):
-    hits = retrieve(question, extra)
-    if not hits:
+    hits = [] if extra else retrieve(question)
+    if extra:
+        # Archive questions should cite a matching article, not a generic rule.
+        words = re.sub("上海|历史|报道|要闻|新闻|有没有|关于|的|哪些|查看|最近|查询", "", question)
+        pairs = set(re.findall(r"(?=([一-龥]{2}))", words))
+        articles = [(tag, body, title, url) for tag, body, title, url in extra
+                    if not pairs or any(word in tag+body for word in pairs)]
+        articles.sort(key=lambda a: sum(word in a[1] for word in pairs), reverse=True)
+        hits = [dict(source=title, url=url, text=body) for tag,body,title,url in articles[:3]]
+        if not hits:
+            return dict(answer="归档中未找到匹配报道。", sources=[], mode="未命中")
+    if not hits and not (snapshot and re.search("温度|下雨|降水|气温|出门|合适|原因|为什么|天气|风速|几点",question)):
         return dict(answer="没有匹配依据。可尝试“雨天骑行”“温差穿搭”或“跑步评分”。", sources=[], mode="未命中")
     context = ""
     if snapshot:
@@ -68,6 +127,13 @@ def answer(question, snapshot, extra=()):
         elif snapshot.get("activity_window"):
             window = snapshot["activity_window"]
             context += window.get("message") or window["start"]+" 至 "+window["end"]
+        if not extra:
+            evidence = snapshot_evidence(snapshot, question)
+            if evidence:
+                hits.insert(0, dict(text=evidence, source="已保存预报 · "+query["date"], url=""))
+                hits = hits[:3]
+    if not hits:
+        return dict(answer="这份快照没有足够的相关指标。", sources=[], context=context, mode="未命中")
     mode = "本地检索"
     if model_available():
         try:

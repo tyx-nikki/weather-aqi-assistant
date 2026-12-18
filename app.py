@@ -377,16 +377,26 @@ def monitor():
     city = request.args.get("city", "上海")
     if city not in CITIES:
         return jsonify(error="未安排该城市的采集任务"), 400
+    batch = request.args.get("batch", type=int)
+    if "batch" in request.args and batch is None:
+        return jsonify(error="批次编号无效"), 400
+
+    def result(connection, selected):
+        try:
+            return jsonify(dashboard(connection, selected, batch))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 404
+
     if request.args.get("demo") == "1":
         connection = sqlite3.connect(":memory:")
         try:
             demo(connection)
-            return jsonify(dashboard(connection, "上海"))
+            return result(connection, "上海")
         finally:
             connection.close()
     with db() as connection:
         schema(connection)
-        return jsonify(dashboard(connection, city))
+        return result(connection, city)
 
 
 @app.post("/api/ask")
@@ -429,9 +439,14 @@ def ask():
         with db() as connection:
             schema(connection)
             for url, title, day, body in connection.execute(
-                    "SELECT url,title,published,body FROM news ORDER BY published DESC LIMIT 20"):
+                    """SELECT url,CASE WHEN filename IS NOT NULL THEN '本地 HTML · ' || title ELSE title END,
+                              published,body FROM news LEFT JOIN offline_sources USING(digest)
+                       ORDER BY published DESC LIMIT 20"""):
                 for paragraph in body.splitlines()[:12]:
                     extra.append((title, f"上海历史报道（{day}） "+paragraph[:240], title, url))
+        if not extra:
+            return jsonify(answer="尚无上海报道入库，无法核对历史事件。", sources=[], mode="未命中")
+        snapshot = None
     return jsonify(answer(q, snapshot, extra))
 
 
