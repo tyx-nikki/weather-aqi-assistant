@@ -1,0 +1,119 @@
+{
+  "utc": "2026-12-18T03:19:24.454249+00:00",
+  "上海": {
+    "status": "部分缺测",
+    "details": {
+      "city": "上海",
+      "fetched": "2026-12-18T03:19:26+00:00",
+      "status": "部分缺测",
+      "note": "117/120 小时完整",
+      "ms": 2256
+    }
+  },
+  "选点": {
+    "status": "通过",
+    "details": 7
+  },
+  "和风预警": {
+    "status": "unconfigured",
+    "details": 0
+  },
+  "知识问答": {
+    "status": "检索增强生成",
+    "details": {
+      "answer": "去程穿轻薄长袖；返程穿轻薄短袖，出门时带雨衣。雨天骑车可选合身且不遮挡视线的雨衣，避免单手撑伞。",
+      "sources": [
+        {
+          "text": "体感 08:00 20.6°C、18:00 25.2°C。降水概率 08:00 6%、18:00 46%",
+          "source": "已保存预报 · 2026-12-06",
+          "url": ""
+        },
+        {
+          "source": "深圳交警 · 雨天骑行",
+          "text": "雨天骑车可选合身且不遮挡视线的雨衣，避免单手撑伞。路面湿滑时应减速。",
+          "url": "https://szjj.sz.gov.cn/gkmlpt/content/12/12672/post_12672109.html",
+          "cosine": 0.69604,
+          "score": 0.58333
+        }
+      ],
+      "context": "上海 · 2026-12-06 · 骑行（查询快照）\n去程 08:00 体感 20.6°C，建议穿轻薄长袖\n返程 18:00 体感 25.2°C，建议穿轻薄短袖，降水概率 46%，出门时带雨衣",
+      "mode": "检索增强生成",
+      "backend": "BGE + Chroma + TF-IDF"
+    }
+  },
+  "报道抽取": {
+    "status": "通过",
+    "details": {
+      "model": "deepseek-flash",
+      "fields": {
+        "kind": "寒潮",
+        "level": "蓝色",
+        "quote": "上海中心气象台发布今年第二个寒潮蓝色预警信号。"
+      }
+    }
+  },
+  "明天适合跑步吗？": {
+    "status": "clarify",
+    "model": "deepseek-flash",
+    "answer": "请补充：你所在的城市（或想比较的城市），以及计划跑步的时段（例如上午6–12点或下午12–18点）？",
+    "elapsed_ms": 608,
+    "cited_evidence": [],
+    "tools": [],
+    "verified_cells": 0
+  },
+  "上海明天上午骑车会下雨吗？": {
+    "status": "finish",
+    "model": "deepseek-flash",
+    "answer": "降水概率反映该时段出现降水的可能性。\n上海 2026-12-19 06:00 · 降水概率 64%\n上海 2026-12-19 07:00 · 降水概率 74%\n上海 2026-12-19 08:00 · 降水概率 82%\n上海 2026-12-19 09:00 · 降水概率 87%\n上海 2026-12-19 10:00 · 降水概率 90%\n上海 2026-12-19 11:00 · 降水概率 92%",
+    "elapsed_ms": 3549,
+    "cited_evidence": [
+      {
+        "city_id": 1796236,
+        "time": "2026-12-19T06:00",
+        "field": "precipitation_probability",
+        "value": 64,
+        "unit": "%"
+      },
+      {
+        "city_id": 1796236,
+        "time": "2026-12-19T07:00",
+        "field": "precipitation_probability",
+        "value": 74,
+        "unit": "%"
+      },
+      {
+        "city_id": 1796236,
+        "time": "2026-12-19T08:00",
+        "field": "precipitation_probability",
+        "value": 82,
+        "unit": "%"
+      },
+      {
+        "city_id": 1796236,
+        "time": "2026-12-19T09:00",
+        "field": "precipitation_probability",
+        "value": 87,
+        "unit": "%"
+      },
+      {
+        "city_id": 1796236,
+        "time": "2026-12-19T10:00",
+        "field": "precipitation_probability",
+        "value": 90,
+        "unit": "%"
+      },
+      {
+        "city_id": 1796236,
+        "time": "2026-12-19T11:00",
+        "field": "precipitation_probability",
+        "value": 92,
+        "unit": "%"
+      }
+    ],
+    "tools": [
+      "find_cities",
+      "fetch_weather"
+    ],
+    "verified_cells": 6
+  }
+}

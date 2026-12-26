@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-06",
+  "city": {
+    "id": 1796236,
+    "name": "上海",
+    "admin1": "上海市",
+    "country": "中国",
+    "latitude": 31.22222,
+    "longitude": 121.45806,
+    "timezone": "Asia/Shanghai"
+  },
+  "queries": {
+    "round-trip": {
+      "query_id": 3,
+      "source_mode": "live",
+      "forecast_server_ms": 2391,
+      "ai_status": 503,
+      "ai_result": {
+        "error": "未配置模型，AI 建议暂不可用"
+      },
+      "rule_outfit": [
+        {
+          "time": "2026-12-06T08:00",
+          "label": "去程",
+          "notes": [
+            "体感 20.6°C，建议穿轻薄长袖"
+          ]
+        },
+        {
+          "time": "2026-12-06T18:00",
+          "label": "返程",
+          "notes": [
+            "体感 25.2°C，建议穿轻薄短袖",
+            "降水概率 46%，出门时带雨衣"
+          ]
+        }
+      ]
+    },
+    "activity-window": {
+      "query_id": 4,
+      "source_mode": "cache",
+      "forecast_server_ms": 6
+    }
+  },
+  "uncached_collection": [
+    {
+      "elapsed_ms": {
+        "serial": 4900,
+        "parallel": 9616
+      },
+      "matching_merged_rows": true,
+      "rows": {
+        "serial": 24,
+        "parallel": 24
+      }
+    },
+    {
+      "elapsed_ms": {
+        "parallel": 3326,
+        "serial": 2334
+      },
+      "matching_merged_rows": true,
+      "rows": {
+        "parallel": 24,
+        "serial": 24
+      }
+    },
+    {
+      "elapsed_ms": {
+        "serial": 3129,
+        "parallel": 5470
+      },
+      "matching_merged_rows": true,
+      "rows": {
+        "serial": 24,
+        "parallel": 24
+      }
+    }
+  ]
+}

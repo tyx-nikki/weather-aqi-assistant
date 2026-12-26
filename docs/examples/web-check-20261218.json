@@ -1,0 +1,19 @@
+{
+  "title": "申城昨高空飞雪 气温将继续下探",
+  "url": "https://www.shanghai.gov.cn/nw4411/20261216/9042c98b87664a019b8b374d9d53569d.html",
+  "published": "2026-12-16",
+  "fetched": "2026-12-18T04:14:42+00:00",
+  "digest": "7858e698b0588e85fb752f70e4967edd567ee9e9cf7fa3529bcdd63f89ce3079",
+  "events": [],
+  "characters": 303,
+  "batch": {
+    "note": "命中 1 篇，新增 1 篇",
+    "ms": 5944,
+    "status": "成功"
+  },
+  "question": "上海最近有降雪报道吗？",
+  "match_terms": [
+    "雪花",
+    "飞雪"
+  ]
+}

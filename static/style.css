@@ -3,3 +3,39 @@
 .actions,.results-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.check{font-size:14px;font-weight:400;display:flex;align-items:center;gap:7px}.check input{width:auto;margin:0}.results-heading h2{margin-bottom:0}.results-heading nav{display:flex;gap:16px}a{color:#09616a}#best-hour{color:#09616a;font-weight:600;font-size:15px}#history{min-width:0;flex:1}.actions{justify-content:flex-start}td:first-child{white-space:nowrap}@media(max-width:700px){.actions,.results-heading{align-items:flex-start;flex-wrap:wrap}.inline select{flex-basis:100%}}
 
 [hidden]{display:none!important}
+
+#trip-basis,#ai-panel{margin:16px 0;padding:16px;border:1px solid #dce8ea;border-radius:12px;background:#f4f9fa}
+#trip-basis h3,#ai-panel h3{margin:0 0 8px}
+#trip-legs{padding-left:22px;margin:0}
+#trip-legs p,#ai-content p{margin:8px 0}
+#temperature-change{margin-bottom:0;font-weight:600}
+#retry-ai{margin-top:10px}
+
+#weather-alerts{margin:1rem 0;padding:.85rem 1rem;border:1px solid #dec996;border-radius:12px;background:#fffaf0}
+#weather-alerts h3,#weather-alert-list h4{margin:0 0 .35rem}
+#weather-alert-list{list-style:none;margin:0;padding:0}
+#weather-alert-list li{border-top:1px solid #e9dcc1;padding:.6rem 0;overflow-wrap:anywhere}
+#weather-alert-list p{white-space:pre-line;margin:.4rem 0}
+#weather-alert-attribution:empty,#weather-alert-list:empty{display:none}
+
+body{background:#eff5f7;color:#193a50}
+main{padding-top:20px}
+header{position:relative;isolation:isolate;overflow:hidden;border-radius:22px;padding:32px 34px;color:#fff;background:linear-gradient(115deg,#10354c 5%,#115669 60%,#177d80);margin-bottom:22px}
+header:before{content:"";position:absolute;z-index:-1;width:315px;height:315px;border-radius:50%;top:-195px;right:-64px;border:1px solid #ffffff42;box-shadow:0 0 0 32px #ffffff09,0 0 0 64px #ffffff08,0 0 0 96px #ffffff08}
+header .eyebrow{color:#a8e1de;margin:0}
+header p{color:#dbf0ef;line-height:1.7}
+header nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+header nav a,#lab header>a{color:#e3fffa;text-decoration:none;font-weight:600;font-size:14px}
+header nav a{padding:9px 14px;border-radius:9px;border:1px solid #ffffff4d;background:#ffffff0f}
+header nav a:hover{background:#ffffff26}
+header h1{font-size:clamp(25px,3.3vw,38px);letter-spacing:.015em}
+h2{font-size:21px}
+input,select,button{min-width:0;max-width:100%}
+button:hover:not(:disabled){box-shadow:0 2px 8px #12676e25;border-color:#064f55}
+:focus-visible{outline:3px solid #efa845;outline-offset:3px}
+#rules:not(:empty),#best-hour:not(:empty){padding:14px 18px;background:#eff8f6;border-left:4px solid #17877f;border-radius:8px;line-height:1.7}
+#rules p{margin:4px 0}
+#consult{display:inline-block;margin:8px 0 14px;font-weight:600}
+#status:empty{display:none}
+@media(max-width:700px){header{padding:22px 18px}main{padding:12px}.panel{padding:16px}header nav a{padding:8px 10px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.inline button{font-size:14px;padding:10px}}
+@media(max-width:430px){.grid{grid-template-columns:1fr}}

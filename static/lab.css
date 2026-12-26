@@ -1,0 +1,39 @@
+
+#lab .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#lab select{width:auto}#lab .toolbar input{width:auto;flex:1;min-width:190px}
+#lab h2{font-size:21px;margin-bottom:14px}#lab h3{font-size:16px}
+#lab .metric{background:#ebf6f4;padding:16px;border-radius:14px}
+#lab b{display:block;font-size:26px;color:#12656b;margin-top:8px}
+#lab .scroll{overflow:auto;max-height:320px}#lab table{width:100%;min-width:510px}
+#lab td,#lab th{text-align:left;white-space:normal;padding:10px}
+#lab svg{display:block;width:100%;max-height:310px}#lab a{color:#116970}
+#lab small{line-height:1.7}#reply,#context{white-space:pre-line;line-height:1.8}
+#lab summary{cursor:pointer;font-weight:600;margin:12px 0}
+#lab article{border-top:1px solid #ddebea;padding:12px 0;line-height:1.7}
+#lab .grid{grid-template-columns:repeat(4,1fr)}
+@media(max-width:660px){ #lab .grid{grid-template-columns:repeat(2,1fr)}#lab .panel{padding:15px}#lab #chart{overflow:hidden}}
+
+#lab td:last-child{min-width:0}
+#lab .toolbar select{margin:0;max-width:100%;min-width:0}
+#lab .toolbar{margin-top:20px}
+#lab header .toolbar a{color:white}
+#lab .metric{border-top:3px solid #14847e;background:#f0f8f7}
+#lab .metric:nth-child(2){border-color:#c69c60;background:#faf6ef}
+#lab .metric:nth-child(2) b{color:#845728}
+#lab .metric:nth-child(3){border-color:#4d87b2;background:#f1f6fb}
+#lab #chart{background:linear-gradient(#f7fbfd,#fff);margin-top:14px;border-radius:12px}
+#lab #chart circle:hover{r:5;fill:#d0712b}
+#lab #readout{min-height:26px;color:#116970;font-weight:600}
+#lab #comparison{line-height:1.7}
+#lab #distribution{display:flex;gap:3px;height:12px;border-radius:6px;overflow:hidden}
+#lab #distribution:empty{display:none}
+#lab #distribution span{display:block;border-radius:3px}
+#lab details{border-top:1px solid #e3edef;margin-top:16px}
+#lab h3{margin:24px 0 8px}
+#lab #download{margin-top:12px}
+#lab #ask{scroll-margin:20px}
+#lab #context:not(:empty),#lab #reply:not(:empty){padding:15px;background:#f1f8f8;border-radius:12px}
+#lab #shortcuts{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+#lab #shortcuts button{font-size:13px;background:#f2f7fa;border:1px solid #d4e2ea;color:#2c5367;font-weight:500}
+#lab .scroll{scrollbar-width:thin}
+@media(max-width:660px){#lab .toolbar>*{max-width:100%}#lab .toolbar #batch{flex:1 1 100%}#lab .metric{padding:11px}#lab b{font-size:21px}}
